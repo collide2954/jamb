@@ -62,6 +62,8 @@ pub struct Jamb {
     pub desk: Desk,
     pub space: Space<Window>,
     pub popups: PopupManager,
+    /// A menu has closed since the last group of events.
+    pub menu_closed: bool,
     pub windows: BTreeMap<WindowId, Opened>,
     /// Windows without a first frame, whose size is still unknown.
     pub unopened: Vec<Window>,
@@ -192,6 +194,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         desk: Desk::new(BAR_HEIGHT),
         space: Space::default(),
         popups: PopupManager::default(),
+        menu_closed: false,
         windows: BTreeMap::new(),
         unopened: Vec::new(),
         bars: Vec::new(),
@@ -273,6 +276,11 @@ impl Jamb {
     fn finish_events(&mut self) {
         self.space.refresh();
         self.popups.cleanup();
+        if mem::take(&mut self.menu_closed) {
+            // Without this, the grab of the menu holds the focus until the next key.
+            self.focus_keyboard();
+            self.refresh_pointer();
+        }
         let queued: Vec<Output> = self
             .frames
             .iter()
@@ -295,6 +303,13 @@ impl Jamb {
         output.change_current_state(None, None, None, Some((right, 0).into()));
         output.create_global::<Self>(&self.display);
         self.space.map_output(output, (right, 0));
+        if self.frames.is_empty()
+            && let Some(area) = self.space.output_geometry(output)
+        {
+            // The pointer starts in the middle, so that it covers no item of the bar.
+            let middle = (area.loc.x + area.size.w / 2, area.loc.y + area.size.h / 2);
+            self.pointer.set_location(Point::from(middle).to_f64());
+        }
         self.frames.push((output.clone(), Frame::Idle));
         self.output_changed(output);
     }

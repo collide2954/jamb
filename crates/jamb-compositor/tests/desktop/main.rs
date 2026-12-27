@@ -211,6 +211,64 @@ fn an_app_that_reads_no_events_does_not_stop_the_desktop() {
     assert_eq!(desktop.picture().area_of(RED), None);
 }
 
+/// Opens a window, and presses and releases a button in it.
+fn clicked(desktop: &mut Desktop) -> App {
+    let mut app = App::open(desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.pointer(100, 100);
+    desktop.click(BUTTON_LEFT);
+    app.wait(|event| *event == Event::Button(BUTTON_LEFT, true));
+    app
+}
+
+#[test]
+fn a_menu_takes_the_keyboard_and_returns_it() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = clicked(&mut desktop);
+    app.open_menu(Some(GREEN), 50, 40);
+    assert_eq!(app.events.iter().filter_map(focus).next_back(), Some(false));
+    let expected = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((59, 75, 100, 80));
+    assert_eq!(desktop.picture_with(expected), None);
+
+    // The focus returns at once, and not with the next key.
+    app.close_menu();
+    app.wait(|event| *event == Event::Focus(true));
+    assert_eq!(desktop.picture_with(|picture| picture.area_of(GREEN).is_none()), None);
+}
+
+#[test]
+fn a_menu_that_was_never_drawn_returns_the_keyboard() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = clicked(&mut desktop);
+    app.open_menu(None, 50, 40);
+    app.close_menu();
+    desktop.press(&[A]);
+    app.wait(|event| *event == Event::Key(A, true));
+    assert_eq!(app.events.iter().filter_map(focus).next_back(), Some(true));
+}
+
+#[test]
+fn a_menu_stays_on_the_screen() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = clicked(&mut desktop);
+    desktop.press(&[SUPER, DOWN]);
+    // The menu would end 10 pixels below the lower edge of the screen.
+    desktop.press(&[SUPER, LEFT]);
+    app.wait(|event| *event == Event::Size(388, 558));
+    app.open_menu(Some(GREEN), 50, 495);
+    let expected = |picture: &desktop::Picture| {
+        picture.area_of(GREEN).is_some_and(|(_, y, w, h)| (w, h) == (100, 80) && y + h <= 600)
+    };
+    assert_eq!(desktop.picture_with(expected), None);
+}
+
+fn focus(event: &Event) -> Option<bool> {
+    match event {
+        Event::Focus(focused) => Some(*focused),
+        _ => None,
+    }
+}
+
 #[test]
 fn the_window_closes_by_request_and_the_focus_returns() {
     let mut desktop = Desktop::start(800, 600);

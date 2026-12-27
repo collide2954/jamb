@@ -398,6 +398,7 @@ impl XdgShellHandler for Jamb {
     }
 
     fn popup_destroyed(&mut self, _surface: PopupSurface) {
+        self.menu_closed = true;
         self.queue_draw();
     }
 

@@ -11,7 +11,9 @@ use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::shell::client::{
+    xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
+};
 
 use crate::desktop::{Color, Desktop};
 
@@ -22,6 +24,10 @@ pub enum Event {
     /// The compositor requested this size, and the app has drawn it.
     Size(i32, i32),
     Close,
+    /// The keyboard focus of the window changed.
+    Focus(bool),
+    /// The menu has a place, and the app has drawn it if it draws menus.
+    Menu,
     Key(u32, bool),
     Button(u32, bool),
 }
@@ -31,11 +37,33 @@ struct Globals {
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     shell: Option<xdg_wm_base::XdgWmBase>,
+    seat: Option<wl_seat::WlSeat>,
 }
+
+/// The part of the app that a surface shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Window,
+    Menu,
+}
+
+struct Menu {
+    surface: wl_surface::WlSurface,
+    shell_surface: xdg_surface::XdgSurface,
+    popup: xdg_popup::XdgPopup,
+    /// The color, or nothing for a menu that the app never draws.
+    color: Option<Color>,
+}
+
+const MENU_SIZE: (i32, i32) = (100, 80);
 
 struct Inner {
     globals: Globals,
     surface: Option<wl_surface::WlSurface>,
+    window: Option<xdg_surface::XdgSurface>,
+    menu: Option<Menu>,
+    /// The serial of the last pressed button.
+    serial: u32,
     color: Color,
     size: (i32, i32),
     requested: (i32, i32),
@@ -75,6 +103,9 @@ impl App {
         let mut inner = Inner {
             globals: Globals::default(),
             surface: None,
+            window: None,
+            menu: None,
+            serial: 0,
             color,
             size,
             requested: (0, 0),
@@ -84,14 +115,46 @@ impl App {
 
         let surface = inner.globals.compositor.as_ref().unwrap().create_surface(&handle, ());
         let shell = inner.globals.shell.as_ref().unwrap();
-        let toplevel = shell.get_xdg_surface(&surface, &handle, ()).get_toplevel(&handle, ());
+        let window = shell.get_xdg_surface(&surface, &handle, Part::Window);
+        let toplevel = window.get_toplevel(&handle, ());
         toplevel.set_title(title.into());
         toplevel.set_app_id(format!("org.example.{title}"));
         surface.commit();
         inner.surface = Some(surface);
+        inner.window = Some(window);
         let mut app = Self { connection, queue, inner, events: Vec::new() };
         app.wait(|event| matches!(event, Event::Size(..)));
         app
+    }
+
+    /// Opens a menu at a place in the window with a grab, after a click.
+    pub fn open_menu(&mut self, color: Option<Color>, x: i32, y: i32) {
+        let handle = self.queue.handle();
+        let globals = &self.inner.globals;
+        let shell = globals.shell.as_ref().unwrap();
+        let positioner = shell.create_positioner(&handle, ());
+        positioner.set_size(MENU_SIZE.0, MENU_SIZE.1);
+        positioner.set_anchor_rect(x, y, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::BottomRight);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        let slide = xdg_positioner::ConstraintAdjustment::SlideX
+            | xdg_positioner::ConstraintAdjustment::SlideY;
+        positioner.set_constraint_adjustment(slide);
+        let surface = globals.compositor.as_ref().unwrap().create_surface(&handle, ());
+        let shell_surface = shell.get_xdg_surface(&surface, &handle, Part::Menu);
+        let popup = shell_surface.get_popup(self.inner.window.as_ref(), &positioner, &handle, ());
+        popup.grab(globals.seat.as_ref().unwrap(), self.inner.serial);
+        surface.commit();
+        self.inner.menu = Some(Menu { surface, shell_surface, popup, color });
+        self.wait(|event| *event == Event::Menu);
+    }
+
+    pub fn close_menu(&mut self) {
+        let menu = self.inner.menu.take().unwrap();
+        menu.popup.destroy();
+        menu.shell_surface.destroy();
+        menu.surface.destroy();
+        self.connection.flush().unwrap();
     }
 
     /// Handles events until one of them is the expected one.
@@ -124,18 +187,21 @@ impl App {
 }
 
 impl Inner {
-    fn draw(&mut self, handle: &QueueHandle<Self>) {
-        let (width, height) = self.size;
-        let [red, green, blue] = self.color;
-        let row = [blue, green, red, 0xff].repeat(usize::try_from(width * height).unwrap());
+    fn draw(
+        &self,
+        surface: &wl_surface::WlSurface,
+        (width, height): (i32, i32),
+        [red, green, blue]: Color,
+        handle: &QueueHandle<Self>,
+    ) {
+        let pixels = [blue, green, red, 0xff].repeat(usize::try_from(width * height).unwrap());
         let mut file = tempfile::tempfile().unwrap();
-        file.write_all(&row).unwrap();
-        let length = i32::try_from(row.len()).unwrap();
+        file.write_all(&pixels).unwrap();
+        let length = i32::try_from(pixels.len()).unwrap();
         let pool = self.globals.shm.as_ref().unwrap().create_pool(file.as_fd(), length, handle, ());
         let format = wl_shm::Format::Argb8888;
         let buffer = pool.create_buffer(0, width, height, width * 4, format, handle, ());
         pool.destroy();
-        let surface = self.surface.as_ref().unwrap();
         surface.attach(Some(&buffer), 0, 0);
         surface.damage_buffer(0, 0, width, height);
         surface.commit();
@@ -164,6 +230,7 @@ impl Dispatch<WlRegistry, ()> for Inner {
             let seat: wl_seat::WlSeat = registry.bind(name, 1, handle, ());
             seat.get_keyboard(handle, ());
             seat.get_pointer(handle, ());
+            inner.globals.seat = Some(seat);
         }
     }
 }
@@ -202,21 +269,28 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Inner {
     }
 }
 
-impl Dispatch<xdg_surface::XdgSurface, ()> for Inner {
+impl Dispatch<xdg_surface::XdgSurface, Part> for Inner {
     fn event(
         inner: &mut Self,
         surface: &xdg_surface::XdgSurface,
         event: xdg_surface::Event,
-        (): &(),
+        part: &Part,
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
             surface.ack_configure(serial);
+            if *part == Part::Menu {
+                if let Some(Menu { surface, color: Some(color), .. }) = &inner.menu {
+                    inner.draw(surface, MENU_SIZE, *color, handle);
+                }
+                inner.events.push(Event::Menu);
+                return;
+            }
             if inner.requested != (0, 0) {
                 inner.size = inner.requested;
             }
-            inner.draw(handle);
+            inner.draw(inner.surface.as_ref().unwrap(), inner.size, inner.color, handle);
             inner.events.push(Event::Size(inner.size.0, inner.size.1));
         }
     }
@@ -231,9 +305,22 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Inner {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key { key, state, .. } = event {
-            let pressed = state == WEnum::Value(wl_keyboard::KeyState::Pressed);
-            inner.events.push(Event::Key(key, pressed));
+        match event {
+            wl_keyboard::Event::Key { key, state, .. } => {
+                let pressed = state == WEnum::Value(wl_keyboard::KeyState::Pressed);
+                inner.events.push(Event::Key(key, pressed));
+            }
+            wl_keyboard::Event::Enter { surface, .. }
+                if inner.surface.as_ref() == Some(&surface) =>
+            {
+                inner.events.push(Event::Focus(true));
+            }
+            wl_keyboard::Event::Leave { surface, .. }
+                if inner.surface.as_ref() == Some(&surface) =>
+            {
+                inner.events.push(Event::Focus(false));
+            }
+            _ => {}
         }
     }
 }
@@ -247,8 +334,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Inner {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_pointer::Event::Button { button, state, .. } = event {
+        if let wl_pointer::Event::Button { serial, button, state, .. } = event {
             let pressed = state == WEnum::Value(wl_pointer::ButtonState::Pressed);
+            if pressed {
+                inner.serial = serial;
+            }
             inner.events.push(Event::Button(button, pressed));
         }
     }
@@ -260,3 +350,5 @@ delegate_noop!(Inner: ignore wl_shm::WlShm);
 delegate_noop!(Inner: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Inner: ignore wl_buffer::WlBuffer);
 delegate_noop!(Inner: ignore wl_seat::WlSeat);
+delegate_noop!(Inner: ignore xdg_popup::XdgPopup);
+delegate_noop!(Inner: ignore xdg_positioner::XdgPositioner);
