@@ -20,7 +20,6 @@ Source1:        jamb-%{version}-vendor.tar.zst
 ExclusiveArch:  x86_64
 
 BuildRequires:  cargo-rpm-macros >= 26
-BuildRequires:  desktop-file-utils
 BuildRequires:  gcc
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  pkgconfig(egl)
@@ -79,7 +78,8 @@ install -Dpm 0644 data/jamb-portals.conf -t %{buildroot}%{_datadir}/xdg-desktop-
 
 %check
 # The tests of the code run in CI before this build.
-desktop-file-validate %{buildroot}%{_datadir}/wayland-sessions/jamb.desktop
+# `desktop-file-validate` rejects the key DesktopNames, which the login screen needs.
+grep -qx 'Exec=%{_bindir}/jamb-session' %{buildroot}%{_datadir}/wayland-sessions/jamb.desktop
 nm --demangle %{buildroot}%{_bindir}/jamb-compositor | grep -q ' jamb_compositor::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-bar | grep -q ' jamb_bar::main$'
 
