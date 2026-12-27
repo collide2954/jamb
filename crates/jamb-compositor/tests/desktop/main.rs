@@ -588,8 +588,13 @@ fn cards_are_below_each_other_and_leave_the_keyboard_alone() {
     desktop.press(&[J]);
     app.wait(|event| *event == Event::Key(J, false));
 
+    // The second card moves below the pointer when the first one ends.
+    desktop.pointer(500, 60);
     drop(first);
     let moved = |picture: &desktop::Picture| picture.area_of(BLUE) == Some((431, 35, 360, 80));
     assert_eq!(desktop.picture_with(moved), None);
+    second.events.clear();
+    desktop.click(BUTTON_LEFT);
+    second.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
     desktop.wait(|state| state.windows.len() == 1);
 }

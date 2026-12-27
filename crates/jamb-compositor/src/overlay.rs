@@ -223,10 +223,15 @@ impl Jamb {
             Some(panel) => self.desk.outputs().iter().find(|output| output.name == panel.output),
             None => self.desk.active_output(),
         };
-        let (Some(window), Some(output)) = (overlay.window().cloned(), output) else {
+        let Some(area) = output.map(|output| output.rect) else {
+            // The monitor of the panel is disconnected.
+            self.close_panel();
             return;
         };
-        let (area, width) = (output.rect, window.geometry().size.w);
+        let Some(window) = overlay.window().cloned() else {
+            return;
+        };
+        let width = window.geometry().size.w;
         let x = match overlay.kind {
             Kind::List(_) => area.x + (area.w - width) / 2,
             Kind::Panel(_) => area.right() - GAP - LINE - width,
