@@ -105,7 +105,7 @@ install -Dpm 0755 target/rpm/jamb-compositor %{buildroot}%{_bindir}/jamb-composi
 install -Dpm 0755 target/rpm/jamb-bar %{buildroot}%{_libexecdir}/jamb-bar
 install -Dpm 0755 target/rpm/jamb-launcher %{buildroot}%{_libexecdir}/jamb-launcher
 install -Dpm 0755 target/rpm/jamb-lock %{buildroot}%{_libexecdir}/jamb-lock
-install -Dpm 0644 data/jamb-lock.pam %{buildroot}%{_pam_vendordir}/jamb-lock
+install -Dpm 0644 data/jamb-lock.pam %{buildroot}%{_prefix}/lib/pam.d/jamb-lock
 install -Dpm 0755 target/rpm/jamb-notifications %{buildroot}%{_libexecdir}/jamb-notifications
 install -Dpm 0755 data/jamb-session %{buildroot}%{_bindir}/jamb-session
 install -Dpm 0644 data/jamb.desktop -t %{buildroot}%{_datadir}/wayland-sessions
@@ -158,7 +158,7 @@ nm --demangle %{buildroot}%{_libexecdir}/jamb-notifications | grep -q ' jamb_not
 %license LICENSE.iced
 %license LICENSE.lucide
 %{_libexecdir}/jamb-lock
-%{_pam_vendordir}/jamb-lock
+%{_prefix}/lib/pam.d/jamb-lock
 
 %files notifications
 %license LICENSE
