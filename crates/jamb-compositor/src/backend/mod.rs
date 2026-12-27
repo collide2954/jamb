@@ -59,7 +59,7 @@ impl Backend {
         }
     }
 
-    fn renderer(&mut self) -> &mut GlesRenderer {
+    pub fn renderer(&mut self) -> &mut GlesRenderer {
         match self {
             Self::Session(session) => session.renderer(),
             Self::Window(nested) => nested.renderer(),

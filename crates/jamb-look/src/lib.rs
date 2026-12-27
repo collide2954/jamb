@@ -65,6 +65,8 @@ pub struct Colors {
     pub danger_fill: Color,
     /// All text on [`Self::accent_fill`] and [`Self::danger_fill`].
     pub fill_text: Color,
+    /// The opacity of a shadow directly beside its window.
+    pub shadow_opacity: f32,
 }
 
 pub const fn colors(scheme: Scheme) -> Colors {
@@ -90,6 +92,11 @@ pub const fn colors(scheme: Scheme) -> Colors {
         accent_fill: Color::new(0x001c_71d8),
         danger_fill: Color::new(0x00e0_1b24),
         fill_text: Color::new(0x00ff_ffff),
+        // A shadow is harder to see on a dark background.
+        shadow_opacity: match scheme {
+            Scheme::Light => 0.25,
+            Scheme::Dark => 0.5,
+        },
     }
 }
 
@@ -125,8 +132,15 @@ pub const HEADER_HEIGHT: f32 = 30.0;
 /// The width of the ring around the control with the keyboard focus.
 pub const RING_WIDTH: f32 = 2.0;
 
-/// The radius of the corners.
+/// The radius of the corners of a control, such as a button or a row.
 pub const RADIUS: f32 = 4.0;
+
+/// The radius of the corners of windows, panels and cards.
+pub const WINDOW_RADIUS: f32 = 8.0;
+
+/// The width of the shadow around a window, a panel or a card. It fits into the gap, so that a window does not
+/// darken the one beside it.
+pub const SHADOW_WIDTH: f32 = SPACE;
 
 #[cfg(test)]
 mod tests {

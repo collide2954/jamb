@@ -12,7 +12,7 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::SERIAL_COUNTER;
 
-use crate::render::Line;
+use crate::frame::Edge;
 use crate::session;
 use crate::settings::List;
 use crate::shell::is_surface_of;
@@ -50,7 +50,7 @@ pub struct Overlay {
     kind: Kind,
     started: Instant,
     window: Option<Window>,
-    pub line: Line,
+    pub edge: Edge,
     /// The window has its first frame, and the keyboard focus.
     shown: bool,
     /// The keys since the start, which belong to this window and not to the one below it.
@@ -107,7 +107,7 @@ impl Jamb {
             kind,
             started: Instant::now(),
             window: None,
-            line: Line::default(),
+            edge: Edge::default(),
             shown: false,
             keys: Vec::new(),
         });

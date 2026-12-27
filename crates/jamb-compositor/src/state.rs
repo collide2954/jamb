@@ -40,8 +40,8 @@ use crate::backend::{Backend, Kind};
 use crate::cards::Card;
 use crate::control::Control;
 use crate::cursor::Cursors;
+use crate::frame::{Edge, Programs};
 use crate::overlay::Overlay;
-use crate::render::Line;
 use crate::settings::Settings;
 use crate::{session, shell};
 
@@ -56,6 +56,7 @@ pub struct Jamb {
     pub clock: Clock<Monotonic>,
     pub settings: Settings,
     pub backend: Backend,
+    pub programs: Programs,
     pub control: Control,
     pub protocols: Protocols,
     /// The variables for the programs that the compositor starts.
@@ -96,7 +97,7 @@ pub struct Jamb {
 #[derive(Debug)]
 pub struct Opened {
     pub window: Window,
-    pub line: Line,
+    pub edge: Edge,
     /// The size and the edges of a resize that the app has not finished.
     pub resize: Option<Resize>,
 }
@@ -191,13 +192,17 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
     let control = Control::listen(&events.handle(), &folder.0.join("control"))?;
     let environment = session::environment(&sockets, control.path());
 
+    let mut backend = Backend::new(kind)?;
+    let programs = Programs::new(backend.renderer())?;
+
     let mut jamb = Jamb {
         display: handle,
         events: events.handle(),
         signal: events.get_signal(),
         clock: Clock::new(),
         settings,
-        backend: Backend::new(kind)?,
+        backend,
+        programs,
         control,
         protocols,
         environment,

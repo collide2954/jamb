@@ -2,18 +2,16 @@
 
 use anyhow::Result;
 use jamb_desk::Desk;
-use jamb_look::{Color, Colors, colors};
+use jamb_look::{Color, Colors, SHADOW_WIDTH, WINDOW_RADIUS, colors};
 use smithay::backend::renderer::Color32F;
+use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::render_elements;
-use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
 use smithay::backend::renderer::element::utils::CropRenderElement;
-use smithay::backend::renderer::element::{Id, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::desktop::{PopupManager, Window};
 use smithay::input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData};
@@ -24,54 +22,16 @@ use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
 use smithay::wayland::compositor::with_states;
 
 use crate::cursor::Cursors;
+use crate::frame::{EdgeElement, Look, Rounded};
 use crate::state::Jamb;
 
 render_elements! {
     pub Element<=GlesRenderer>;
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
-    Window=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Window=Rounded<CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     Picture=MemoryRenderBufferRenderElement<GlesRenderer>,
-    Line=SolidColorRenderElement,
-}
-
-/// The line of one pixel around a window.
-#[derive(Debug)]
-pub struct Line {
-    sides: [Id; 4],
-    color: Color32F,
-    commit: CommitCounter,
-}
-
-impl Default for Line {
-    fn default() -> Self {
-        let sides = [Id::new(), Id::new(), Id::new(), Id::new()];
-        Self { sides, color: Color32F::TRANSPARENT, commit: CommitCounter::default() }
-    }
-}
-
-impl Line {
-    fn elements(
-        &mut self,
-        around: Rectangle<i32, Physical>,
-        color: Color32F,
-    ) -> impl Iterator<Item = Element> {
-        if self.color != color {
-            self.color = color;
-            self.commit.increment();
-        }
-        let (x, y) = (around.loc.x, around.loc.y);
-        let (w, h) = (around.size.w, around.size.h);
-        let sides = [
-            Rectangle::new((x - 1, y - 1).into(), (w + 2, 1).into()),
-            Rectangle::new((x - 1, y + h).into(), (w + 2, 1).into()),
-            Rectangle::new((x - 1, y).into(), (1, h).into()),
-            Rectangle::new((x + w, y).into(), (1, h).into()),
-        ];
-        let commit = self.commit;
-        self.sides.clone().into_iter().zip(sides).map(move |(id, side)| {
-            SolidColorRenderElement::new(id, side, commit, color, Kind::Unspecified).into()
-        })
-    }
+    Edge=EdgeElement,
+    Bar=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
 }
 
 struct Pointer<'a> {
@@ -175,19 +135,16 @@ fn content(
     renderer: &mut GlesRenderer,
     frame: Rectangle<i32, Physical>,
     scale: f64,
-) -> Vec<Element> {
-    let Some(toplevel) = window.toplevel() else {
-        return Vec::new();
-    };
-    let offset = window.geometry().loc.to_f64().to_physical(scale).to_i32_round();
-    let (surface, at) = (toplevel.wl_surface(), frame.loc - offset);
-    let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-        render_elements_from_surface_tree(renderer, surface, at, scale, 1.0, Kind::Unspecified);
+) -> impl Iterator<Item = CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> {
+    let surfaces = window.toplevel().map(|toplevel| {
+        let offset = window.geometry().loc.to_f64().to_physical(scale).to_i32_round();
+        let (surface, at) = (toplevel.wl_surface(), frame.loc - offset);
+        render_elements_from_surface_tree(renderer, surface, at, scale, 1.0, Kind::Unspecified)
+    });
+    let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = surfaces.unwrap_or_default();
     surfaces
         .into_iter()
-        .filter_map(|surface| CropRenderElement::from_element(surface, scale, frame))
-        .map(Element::from)
-        .collect()
+        .filter_map(move |surface| CropRenderElement::from_element(surface, scale, frame))
 }
 
 impl Jamb {
@@ -200,8 +157,19 @@ impl Jamb {
         let colors = colors(self.settings.scheme);
         let at = self.pointer.current_location();
         let Self {
-            backend, space, desk, windows, cards, overlay, cursor, cursors, drag_icon, ..
+            backend,
+            programs,
+            space,
+            desk,
+            windows,
+            cards,
+            overlay,
+            cursor,
+            cursors,
+            drag_icon,
+            ..
         } = self;
+        let target = output.current_mode().map_or((1, 1).into(), |mode| mode.size);
 
         let mut elements = |renderer: &mut GlesRenderer| {
             let mut elements = Vec::new();
@@ -219,18 +187,25 @@ impl Jamb {
                 let size = window.geometry().size.to_f64().to_physical(scale).to_i32_round();
                 let frame = Rectangle::new(at, size);
                 elements.extend(menus(window, renderer, at, scale));
+                let content = content(window, renderer, frame, scale);
+
                 let opened = windows.iter_mut().find(|(_, opened)| opened.window == *window);
-                if let Some((id, opened)) = opened {
-                    let color = line_color(desk, *id, &colors);
-                    elements.extend(opened.line.elements(frame, paint(color)));
-                }
                 let card = cards.iter_mut().find(|card| card.window == *window);
                 let above = overlay.as_mut().filter(|overlay| overlay.window() == Some(window));
-                let lines = card.map(|card| &mut card.line).into_iter();
-                for line in lines.chain(above.map(|overlay| &mut overlay.line)) {
-                    elements.extend(line.elements(frame, paint(colors.line)));
-                }
-                elements.extend(content(window, renderer, frame, scale));
+                let edge = opened
+                    .map(|(id, opened)| (&mut opened.edge, line_color(desk, *id, &colors)))
+                    .or_else(|| card.map(|card| (&mut card.edge, colors.line)))
+                    .or_else(|| above.map(|overlay| (&mut overlay.edge, colors.line)));
+                let Some((edge, line)) = edge else {
+                    // The bar ends at the edges of the monitor.
+                    elements.extend(content.map(Element::Bar));
+                    continue;
+                };
+                let look = look(line, &colors, scale);
+                elements.extend(content.map(|part| {
+                    Element::Window(Rounded::new(programs, part, frame, look.radius, target))
+                }));
+                elements.push(Element::Edge(edge.element(programs, frame, look)));
             }
             elements
         };
@@ -259,6 +234,17 @@ impl Jamb {
 
 fn line_color(desk: &Desk, id: u64, colors: &Colors) -> Color {
     if desk.focused() == Some(id) { colors.accent } else { colors.line }
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "The scale is at most 4")]
+fn look(line: Color, colors: &Colors, scale: f64) -> Look {
+    let scale = scale as f32;
+    Look {
+        line,
+        radius: WINDOW_RADIUS * scale,
+        blur: SHADOW_WIDTH * scale,
+        shade: colors.shadow_opacity,
+    }
 }
 
 fn paint(color: Color) -> Color32F {

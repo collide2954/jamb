@@ -5,6 +5,7 @@ mod cards;
 mod control;
 mod cursor;
 mod drag;
+mod frame;
 mod handlers;
 mod input;
 mod overlay;

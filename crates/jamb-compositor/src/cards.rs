@@ -5,7 +5,7 @@ use jamb_desk::{GAP, LINE};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
-use crate::render::Line;
+use crate::frame::Edge;
 use crate::shell::is_surface_of;
 use crate::state::Jamb;
 
@@ -15,14 +15,14 @@ const LAYER: u8 = 65;
 #[derive(Debug)]
 pub struct Card {
     pub window: Window,
-    pub line: Line,
+    pub edge: Edge,
 }
 
 impl Jamb {
     /// Takes the window of a new notification.
     pub fn adopt_card(&mut self, window: Window) {
         window.override_z_index(LAYER);
-        self.cards.push(Card { window, line: Line::default() });
+        self.cards.push(Card { window, edge: Edge::default() });
     }
 
     /// Handles a new frame. The result is false if the surface belongs to another window.

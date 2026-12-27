@@ -23,8 +23,8 @@ use smithay::wayland::shell::xdg::{
 };
 use smithay::{delegate_xdg_decoration, delegate_xdg_shell};
 
+use crate::frame::Edge;
 use crate::overlay::Overlay;
-use crate::render::Line;
 use crate::state::{Client, Jamb, Opened, Resize};
 
 /// The layer of the bars, above the windows of the apps.
@@ -209,7 +209,7 @@ impl Jamb {
         let id = self.next_id;
         self.next_id += 1;
         self.desk.open(id, (size.w, size.h));
-        self.windows.insert(id, Opened { window, line: Line::default(), resize: None });
+        self.windows.insert(id, Opened { window, edge: Edge::default(), resize: None });
         self.arrange();
     }
 

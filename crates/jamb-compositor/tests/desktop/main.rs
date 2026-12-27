@@ -24,6 +24,9 @@ const RIGHT: u32 = 106;
 const DOWN: u32 = 108;
 const SUPER: u32 = 125;
 
+/// The line around the focused window.
+const ACCENT: [u8; 3] = [0x35, 0x84, 0xe4];
+
 const BUTTON_LEFT: u32 = 0x110;
 const BUTTON_RIGHT: u32 = 0x111;
 
@@ -242,12 +245,60 @@ fn eight_pixels_are_free_on_each_side_of_a_window() {
     };
     assert_eq!(desktop.picture_with(placed), None);
 
+    // The right window has the focus. The lines are the only parts between the windows and the free space.
     let picture = desktop.picture();
-    let background = picture.pixel(400, 300);
-    let row: Vec<usize> = (0..800).filter(|x| picture.pixel(*x, 300) == background).collect();
-    let column: Vec<usize> = (0..600).filter(|y| picture.pixel(200, *y) == background).collect();
-    assert_eq!(row, (0..8).chain(396..404).chain(792..800).collect::<Vec<_>>());
-    assert_eq!(column, (26..34).chain(592..600).collect::<Vec<_>>());
+    assert_eq!(picture.area_of(ACCENT), Some((404, 34, 388, 558)));
+    let line = picture.pixel(8, 300);
+    assert_eq!(line, picture.pixel(395, 300));
+    assert_eq!((line, line), (picture.pixel(200, 34), picture.pixel(200, 591)));
+    for free in (0..8).chain(396..404).chain(792..800) {
+        assert!(![line, ACCENT, RED, GREEN].contains(&picture.pixel(free, 300)), "{free}");
+    }
+}
+
+#[test]
+fn a_window_has_round_corners_and_a_shadow() {
+    let mut desktop = Desktop::start(400, 300);
+    let background = desktop.picture().pixel(300, 250);
+    let _app = App::open(&desktop, "Notes", RED, (200, 100));
+    let whole = |picture: &desktop::Picture| picture.area_of(RED) == Some((9, 35, 200, 100));
+    assert_eq!(desktop.picture_with(whole), None);
+    let picture = desktop.picture();
+
+    // Each corner is cut in the same way.
+    for (x, y) in [(9, 35), (208, 35), (9, 134), (208, 134)] {
+        let (inward, down) = (if x == 9 { 1 } else { -1 }, if y == 35 { 1 } else { -1 });
+        let at = |steps: isize| picture.pixel(along(x, steps * inward), along(y, steps * down));
+        assert!(at(0) != RED && at(1) != RED, "{x} {y}");
+        assert_eq!(at(4), RED, "{x} {y}");
+    }
+
+    // The shadow ends before 20 pixels, and it is strongest beside the window.
+    let light = |y: usize| picture.pixel(100, y).iter().map(|part| u32::from(*part)).sum::<u32>();
+    let below: Vec<u32> = (136..160).map(light).collect();
+    assert!(below.is_sorted(), "{below:?}");
+    assert!(below[0] < below[8], "{below:?}");
+    assert_eq!(picture.pixel(100, 156), background);
+}
+
+fn along(at: usize, steps: isize) -> usize {
+    at.saturating_add_signed(steps)
+}
+
+#[test]
+fn a_moved_window_leaves_nothing_behind() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    let background = desktop.picture().pixel(700, 500);
+    desktop.press(&[SUPER, RIGHT]);
+    app.wait(|event| *event == Event::Size(386, 556));
+    let moved = |picture: &desktop::Picture| picture.area_of(RED) == Some((405, 35, 386, 556));
+    assert_eq!(desktop.picture_with(moved), None);
+    let picture = desktop.picture();
+    let changed = (0..380).flat_map(|x| (0..600).map(move |y| (x, y)));
+    let changed: Vec<_> = changed.filter(|(x, y)| picture.pixel(*x, *y) != background).collect();
+    assert!(changed.is_empty(), "{:?}", &changed[..changed.len().min(5)]);
 }
 
 #[test]
@@ -258,8 +309,7 @@ fn the_shadow_of_an_app_does_not_cover_the_line() {
     let picture = desktop.picture();
     assert_eq!(picture.area_of(RED), Some((9, 35, 300, 200)));
     assert_eq!(picture.area_of(BLUE), None);
-    let accent = [0x35, 0x84, 0xe4];
-    assert_eq!(picture.area_of(accent), Some((8, 34, 302, 202)));
+    assert_eq!(picture.area_of(ACCENT), Some((8, 34, 302, 202)));
 }
 
 #[test]
