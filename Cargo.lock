@@ -1181,9 +1181,11 @@ name = "jamb-compositor"
 version = "2026.12.0"
 dependencies = [
  "anyhow",
+ "futures",
  "jamb-control",
  "jamb-desk",
  "jamb-look",
+ "jamb-status",
  "png",
  "rustix 1.1.7",
  "serde",
@@ -1196,6 +1198,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "xcursor",
+ "zbus",
 ]
 
 [[package]]

@@ -11,6 +11,8 @@ use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1;
+use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
@@ -40,6 +42,7 @@ struct Globals {
     shm: Option<wl_shm::WlShm>,
     shell: Option<xdg_wm_base::XdgWmBase>,
     seat: Option<wl_seat::WlSeat>,
+    idle: Option<ZwpIdleInhibitManagerV1>,
 }
 
 /// The part of the app that a surface shows.
@@ -157,6 +160,13 @@ impl App {
         app
     }
 
+    /// Keeps the screen on while the window is visible, as an app with a video.
+    pub fn keep_screen_on(&mut self) {
+        let manager = self.inner.globals.idle.as_ref().unwrap();
+        manager.create_inhibitor(self.inner.surface.as_ref().unwrap(), &self.queue.handle(), ());
+        self.queue.roundtrip(&mut self.inner).unwrap();
+    }
+
     /// Checks that the compositor has not ended the connection.
     pub fn connected(&mut self) {
         self.queue.roundtrip(&mut self.inner).unwrap();
@@ -269,6 +279,8 @@ impl Dispatch<WlRegistry, ()> for Inner {
             seat.get_keyboard(handle, ());
             seat.get_pointer(handle, ());
             inner.globals.seat = Some(seat);
+        } else if interface == ZwpIdleInhibitManagerV1::interface().name {
+            inner.globals.idle = Some(registry.bind(name, 1, handle, ()));
         }
     }
 }
@@ -397,5 +409,7 @@ delegate_noop!(Inner: ignore wl_shm::WlShm);
 delegate_noop!(Inner: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Inner: ignore wl_buffer::WlBuffer);
 delegate_noop!(Inner: ignore wl_seat::WlSeat);
+delegate_noop!(Inner: ignore ZwpIdleInhibitManagerV1);
+delegate_noop!(Inner: ignore ZwpIdleInhibitorV1);
 delegate_noop!(Inner: ignore xdg_popup::XdgPopup);
 delegate_noop!(Inner: ignore xdg_positioner::XdgPositioner);

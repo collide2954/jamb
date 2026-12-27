@@ -4,7 +4,6 @@ use anyhow::Result;
 use jamb_desk::Desk;
 use jamb_look::{Color, Colors, SHADOW_WIDTH, WINDOW_RADIUS, colors};
 use smithay::backend::renderer::Color32F;
-use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::render_elements;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
@@ -12,6 +11,7 @@ use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
 use smithay::backend::renderer::element::utils::CropRenderElement;
+use smithay::backend::renderer::element::{Id, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::utils::send_frames_surface_tree;
@@ -20,7 +20,7 @@ use smithay::input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceD
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 use smithay::wayland::compositor::with_states;
 
 use crate::cursor::Cursors;
@@ -151,6 +151,19 @@ fn content(
         .filter_map(move |surface| CropRenderElement::from_element(surface, scale, frame))
 }
 
+/// Covers an output with a color.
+fn area_of_color(id: &Id, size: Size<i32, Physical>, color: Color32F, opacity: f32) -> Element {
+    // The next frame can have another opacity, and the renderer has to notice it.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "The opacity is between 0 and 1"
+    )]
+    let commit = CommitCounter::from((opacity * 10_000.0) as usize);
+    let (whole, color) = (Rectangle::from_size(size), color * opacity);
+    SolidColorRenderElement::new(id.clone(), whole, commit, color, Kind::Unspecified).into()
+}
+
 impl Jamb {
     /// Draws an output. The result is true if the backend reports when the frame is on the screen.
     pub fn render(&mut self, output: &Output) -> Result<bool> {
@@ -161,6 +174,7 @@ impl Jamb {
         let colors = colors(self.settings.scheme);
         let at = self.pointer.current_location();
         let level = self.lock_level();
+        let darkness = self.idle.darkness();
         let lock_window = self.lock_window(output);
         let Self {
             backend,
@@ -174,6 +188,7 @@ impl Jamb {
             cursors,
             drag_icon,
             cover,
+            shade,
             lock,
             ..
         } = self;
@@ -181,6 +196,9 @@ impl Jamb {
 
         let mut elements = |renderer: &mut GlesRenderer| {
             let mut elements = Vec::new();
+            if darkness > 0.0 {
+                elements.push(area_of_color(shade, target, Color32F::BLACK, darkness));
+            }
             if area.to_f64().contains(at) {
                 let at = at - area.loc.to_f64();
                 let pointer =
@@ -193,18 +211,7 @@ impl Jamb {
                     let content = content(window, renderer, whole, scale, level);
                     elements.extend(content.map(Element::Bar));
                 }
-                // The next frame has another color, and the renderer has to notice it.
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "The level is between 0 and 1"
-                )]
-                let commit = CommitCounter::from((level * 10_000.0) as usize);
-                let color = paint(colors.desktop) * level;
-                let kind = Kind::Unspecified;
-                elements.push(
-                    SolidColorRenderElement::new(cover.clone(), whole, commit, color, kind).into(),
-                );
+                elements.push(area_of_color(cover, target, paint(colors.desktop), level));
             }
             // A locked session is not only below the lock screen. It is not drawn at all.
             let visible = level < 1.0;

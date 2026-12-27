@@ -110,6 +110,9 @@ impl Jamb {
             tracing::warn!("Only the headless compositor accepts simulated input");
             return;
         }
+        if simulated && !matches!(command, Command::Picture { .. }) {
+            self.active();
+        }
         let acts = matches!(
             command,
             Command::Show { .. }

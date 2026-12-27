@@ -101,6 +101,15 @@ impl Backend {
         }
     }
 
+    /// Turns the screens off until the next frame. The result is false if they stay on.
+    pub fn turn_off(&mut self) -> bool {
+        match self {
+            Self::Session(session) => session.turn_off(),
+            Self::Window(_) => false,
+            Self::Headless(_) => true,
+        }
+    }
+
     /// Writes the next frame to a file.
     pub fn request_picture(&mut self, path: PathBuf) {
         if let Self::Headless(headless) = self {

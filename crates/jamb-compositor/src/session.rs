@@ -16,6 +16,9 @@ const COMPONENTS: &str = "JAMB_COMPONENTS_DISPLAY";
 /// The folder of the installed components.
 const COMPONENT_FOLDER: &str = "/usr/libexec";
 
+/// The folders in which PAM looks for a service.
+const PAM_FOLDERS: [&str; 2] = ["/etc/pam.d", "/usr/lib/pam.d"];
+
 pub fn environment(sockets: &Sockets, control: &Path) -> Vec<(&'static str, String)> {
     vec![
         ("WAYLAND_DISPLAY", sockets.apps.clone()),
@@ -66,6 +69,12 @@ pub fn launch(jamb: &Jamb, list: List) -> bool {
 
 /// Returns the command for the lock screen, or nothing if it is not installed.
 pub fn lock_screen(jamb: &Jamb) -> Option<Command> {
+    // Without this file, PAM refuses each password.
+    let service = |folder: &str| Path::new(folder).join("jamb-lock").exists();
+    if jamb.backend.is_session() && !PAM_FOLDERS.iter().copied().any(service) {
+        tracing::error!("The PAM service of the lock screen is not installed");
+        return None;
+    }
     component(jamb, "jamb-lock", "JAMB_LOCK")
 }
 

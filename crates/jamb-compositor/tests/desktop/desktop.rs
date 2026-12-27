@@ -143,10 +143,16 @@ impl Desktop {
         fs::write(self.folder.path().join("lock-input"), text).unwrap();
     }
 
-    pub fn picture(&mut self) -> Picture {
+    /// Requests a picture of the next frame, and returns its path before the frame exists.
+    pub fn request_picture(&mut self) -> PathBuf {
         let path = self.folder.path().join("picture.png");
         let _ = fs::remove_file(&path);
         self.send(&Command::Picture { path: path.clone() });
+        path
+    }
+
+    pub fn picture(&mut self) -> Picture {
+        let path = self.request_picture();
         let start = Instant::now();
         while !path.exists() {
             assert!(start.elapsed() < PATIENCE, "The compositor wrote no picture");

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{env, fmt, fs, io};
 
 use jamb_control::{Panel, Scheme};
@@ -16,6 +17,7 @@ pub struct Settings {
     pub motion: bool,
     pub scale: f64,
     pub touchpad: Touchpad,
+    pub idle: Limits,
     pub keys: Vec<(Shortcut, Action)>,
 }
 
@@ -39,12 +41,63 @@ impl Default for Appearance {
 struct Compositor {
     scale: f64,
     touchpad: Touchpad,
+    idle: Idle,
     keys: BTreeMap<String, String>,
 }
 
 impl Default for Compositor {
     fn default() -> Self {
-        Self { scale: 1.0, touchpad: Touchpad::default(), keys: BTreeMap::new() }
+        Self {
+            scale: 1.0,
+            touchpad: Touchpad::default(),
+            idle: Idle::default(),
+            keys: BTreeMap::new(),
+        }
+    }
+}
+
+/// The minutes without input until each step. 0 turns a step off.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Idle {
+    dim: f64,
+    lock: f64,
+    off: f64,
+    suspend: f64,
+}
+
+impl Default for Idle {
+    fn default() -> Self {
+        Self { dim: 4.0, lock: 5.0, off: 1.0, suspend: 15.0 }
+    }
+}
+
+/// The time without input until each step, or nothing for a step that never comes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    pub dim: Option<Duration>,
+    pub lock: Option<Duration>,
+    /// The screens turn off this long after the lock or the last input.
+    pub off: Option<Duration>,
+    /// Only on the battery.
+    pub suspend: Option<Duration>,
+}
+
+impl Limits {
+    fn new(idle: Idle, problems: &mut Vec<String>) -> Self {
+        let mut limit = |name, minutes: f64| {
+            let limit = Duration::try_from_secs_f64(minutes * 60.0);
+            if limit.is_err() {
+                problems.push(format!("compositor.toml: `{name}` is not a number of minutes"));
+            }
+            limit.ok().filter(|limit| !limit.is_zero())
+        };
+        Self {
+            dim: limit("dim", idle.dim),
+            lock: limit("lock", idle.lock),
+            off: limit("off", idle.off),
+            suspend: limit("suspend", idle.suspend),
+        }
     }
 }
 
@@ -162,6 +215,7 @@ impl Settings {
             motion: appearance.motion,
             scale,
             touchpad: compositor.touchpad,
+            idle: Limits::new(compositor.idle, problems),
             keys,
         }
     }

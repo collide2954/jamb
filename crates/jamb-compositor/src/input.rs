@@ -32,6 +32,9 @@ enum Pressed {
 
 impl Jamb {
     pub fn handle_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
+        if !matches!(event, InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }) {
+            self.active();
+        }
         match event {
             InputEvent::Keyboard { event } => {
                 self.key(event.key_code(), event.state(), event.time_msec());

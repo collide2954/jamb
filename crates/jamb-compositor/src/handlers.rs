@@ -36,8 +36,9 @@ use smithay::wayland::xdg_activation::{
 };
 use smithay::{
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
-    delegate_fractional_scale, delegate_output, delegate_primary_selection, delegate_seat,
-    delegate_shm, delegate_single_pixel_buffer, delegate_viewporter, delegate_xdg_activation,
+    delegate_fractional_scale, delegate_idle_inhibit, delegate_output, delegate_primary_selection,
+    delegate_seat, delegate_shm, delegate_single_pixel_buffer, delegate_viewporter,
+    delegate_xdg_activation,
 };
 
 use crate::state::{Client, Jamb};
@@ -227,3 +228,4 @@ delegate_fractional_scale!(Jamb);
 delegate_cursor_shape!(Jamb);
 delegate_single_pixel_buffer!(Jamb);
 delegate_xdg_activation!(Jamb);
+delegate_idle_inhibit!(Jamb);

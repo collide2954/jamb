@@ -26,6 +26,7 @@ use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::DmabufState;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::output::OutputManagerState;
 use smithay::wayland::selection::data_device::DataDeviceState;
 use smithay::wayland::selection::primary_selection::PrimarySelectionState;
@@ -42,6 +43,7 @@ use crate::cards::Card;
 use crate::control::Control;
 use crate::cursor::Cursors;
 use crate::frame::{Edge, Programs};
+use crate::idle::Idle;
 use crate::lock::Lock;
 use crate::overlay::Overlay;
 use crate::settings::Settings;
@@ -82,8 +84,11 @@ pub struct Jamb {
     /// The apps with notifications that the user has not seen in the list.
     pub unread: Vec<Unread>,
     pub lock: Option<Lock>,
+    pub idle: Idle,
     /// The identity of the area that covers a locked session.
     pub cover: Id,
+    /// The identity of the dark layer over a dimmed screen.
+    pub shade: Id,
     /// The number of lock screens that this session has started.
     pub locks: u64,
     pub next_id: WindowId,
@@ -135,6 +140,7 @@ pub struct Protocols {
     _fractional_scale: FractionalScaleManagerState,
     _cursor_shape: CursorShapeManagerState,
     _single_pixel: SinglePixelBufferState,
+    _idle_inhibit: IdleInhibitManagerState,
 }
 
 impl Protocols {
@@ -154,6 +160,7 @@ impl Protocols {
             _fractional_scale: FractionalScaleManagerState::new::<Jamb>(display),
             _cursor_shape: CursorShapeManagerState::new::<Jamb>(display),
             _single_pixel: SinglePixelBufferState::new::<Jamb>(display),
+            _idle_inhibit: IdleInhibitManagerState::new::<Jamb>(display),
         }
     }
 }
@@ -226,7 +233,9 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         overlays: 0,
         unread: Vec::new(),
         lock: None,
+        idle: Idle::new(),
         cover: Id::new(),
+        shade: Id::new(),
         locks: 0,
         next_id: 1,
         _seat: seat,
@@ -239,6 +248,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         frames: Vec::new(),
     };
     Backend::start(&mut jamb)?;
+    jamb.start_idle();
     session::start(&jamb, kind);
     if !program.is_empty() {
         session::spawn(&jamb, session::app_of(program), program);
@@ -394,10 +404,16 @@ impl Jamb {
         if self.set_frame(output, Frame::Idle) == Some(Frame::Waiting { again: true }) {
             self.set_frame(output, Frame::Queued);
         }
+        self.finish_sleep();
     }
 
     fn draw(&mut self, output: &Output) {
-        let before = self.lock_level();
+        if self.idle.off {
+            self.set_frame(output, Frame::Idle);
+            return;
+        }
+        // The next frame differs from this one.
+        let again = self.lock.as_ref().is_some_and(Lock::is_fading) || self.idle.is_dimming();
         let waits_for_screen = match self.render(output) {
             Ok(waits) => waits,
             Err(error) => {
@@ -405,8 +421,8 @@ impl Jamb {
                 false
             }
         };
-        let level = self.lock_level();
-        self.set_frame(output, Frame::Waiting { again: fades(before) || fades(level) });
+        self.set_frame(output, Frame::Waiting { again });
+        self.note_locked_frame(output);
         self.send_frame_callbacks(output);
         if !waits_for_screen {
             let refresh = output.current_mode().map_or(60_000, |mode| mode.refresh.max(1_000));
@@ -447,9 +463,4 @@ impl Jamb {
             keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
         }
     }
-}
-
-/// Returns true while the lock screen is partly visible, so that the next frame differs from this one.
-fn fades(level: f32) -> bool {
-    level > 0.0 && level < 1.0
 }

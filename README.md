@@ -53,7 +53,15 @@ podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 | Super+Esc | Lock the screen |
 | Super+Shift+Esc | Log out |
 
-Each action in the launcher shows its keys. The file `~/.config/jamb/compositor.toml` changes the keys, the scale and the touchpad.
+Each action in the launcher shows its keys. The file `~/.config/jamb/compositor.toml` changes the keys, the scale and the touchpad. It also has the minutes without input until each of these steps, and 0 turns a step off:
+
+```toml
+[idle]
+dim = 4
+lock = 5
+off = 1      # after the lock
+suspend = 15 # only on the battery
+```
 
 ## License
 

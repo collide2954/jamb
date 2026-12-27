@@ -3,6 +3,7 @@
 //! The lock screen is a program of its own, which the compositor starts. The session opens only after this process has
 //! written [`UNLOCK`] to its output. If it ends in any other way, the session stays locked and the program starts again.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, ChildStdout, Stdio};
 use std::thread;
@@ -41,6 +42,9 @@ pub struct Lock {
     fade: Option<Instant>,
     /// The password was right, and the windows fade in again.
     opened: bool,
+    pub since: Instant,
+    /// The outputs that show the lock screen and nothing else.
+    shown: BTreeSet<String>,
 }
 
 impl Lock {
@@ -52,6 +56,10 @@ impl Lock {
         // The motion ends slowly.
         let eased = 1.0 - (1.0 - passed) * (1.0 - passed);
         if self.opened { 1.0 - eased } else { eased }
+    }
+
+    pub fn is_fading(&self) -> bool {
+        self.fade.is_some_and(|start| start.elapsed() < FADE)
     }
 
     pub fn has(&self, window: &Window) -> bool {
@@ -104,12 +112,15 @@ impl Jamb {
             windows: Vec::new(),
             fade: (fade && self.settings.motion).then(Instant::now),
             opened: false,
+            since: Instant::now(),
+            shown: BTreeSet::new(),
         });
         self.end_grabs();
         self.close_overlay();
         self.drag_icon = None;
         self.cursor = CursorImageStatus::default_named();
         self.start_lock_screen();
+        self.report_lock();
         self.arrange();
     }
 
@@ -120,6 +131,7 @@ impl Jamb {
         };
         lock.opened = true;
         lock.fade = self.settings.motion.then(Instant::now);
+        lock.shown.clear();
         let time = if lock.fade.is_some() { FADE } else { Duration::ZERO };
         let number = lock.number;
         self.later(time, move |jamb| {
@@ -128,6 +140,7 @@ impl Jamb {
                 jamb.arrange();
             }
         });
+        self.report_lock();
         self.arrange();
     }
 
@@ -276,6 +289,24 @@ impl Jamb {
         let lock = self.lock.as_ref()?;
         let active = self.desk.active_output().and_then(|output| lock.window(&output.name));
         active.or_else(|| self.desk.outputs().iter().find_map(|output| lock.window(&output.name)))
+    }
+
+    /// Remembers that the present frame of an output shows only the lock screen.
+    pub fn note_locked_frame(&mut self, output: &Output) {
+        let covers = self.is_locked() && self.lock_level() >= 1.0;
+        if covers
+            && self.lock_window(output).is_some()
+            && let Some(lock) = &mut self.lock
+        {
+            lock.shown.insert(output.name());
+        }
+    }
+
+    pub fn shows_lock_everywhere(&self) -> bool {
+        let shows = |lock: &Lock| {
+            self.desk.outputs().iter().all(|output| lock.shown.contains(&output.name))
+        };
+        self.lock.as_ref().is_some_and(shows)
     }
 
     /// Returns the window of the lock screen on an output.

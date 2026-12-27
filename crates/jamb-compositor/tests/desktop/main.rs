@@ -4,6 +4,9 @@
 mod app;
 mod desktop;
 
+use std::thread;
+use std::time::Duration;
+
 use app::{App, Event};
 use desktop::{BLUE, Desktop, GREEN, RED};
 use jamb_control::Command;
@@ -542,7 +545,7 @@ fn a_component_runs_actions_and_starts_apps() {
     let start = std::time::Instant::now();
     while !file.exists() {
         assert!(start.elapsed().as_secs() < 20, "The app did not start");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -801,4 +804,41 @@ fn a_lock_screen_without_a_lock_has_no_window() {
     let fake = App::open_lock(&desktop, GREEN);
     assert_eq!(fake.events.last(), Some(&Event::Close));
     assert_eq!(desktop.picture().area_of(GREEN), None);
+}
+
+#[test]
+fn a_screen_without_input_dims_locks_and_turns_off() {
+    let idle = "[idle]\ndim = 0.005\nlock = 0.03\noff = 0.01";
+    let mut desktop = Desktop::start_with(800, 600, "", idle);
+    // The dimmed screen has less than half of its light.
+    let light = |picture: &desktop::Picture| u32::from(picture.pixel(400, 300)[0]);
+    let before = light(&desktop.picture());
+    assert!(desktop.picture_with(|picture| light(picture) * 2 < before).is_none());
+    desktop.pointer(100, 100);
+    assert_eq!(light(&desktop.picture()), before);
+
+    desktop.wait(|state| state.locked);
+    let _screen = App::open_lock(&desktop, GREEN);
+    // The first frame after the next input has the picture.
+    thread::sleep(Duration::from_millis(1000));
+    let path = desktop.request_picture();
+    thread::sleep(Duration::from_millis(300));
+    assert!(!path.exists());
+    desktop.pointer(200, 100);
+    thread::sleep(Duration::from_millis(300));
+    assert!(path.exists());
+    desktop.pointer(201, 100);
+    assert!(desktop.picture().area_of(GREEN).is_some());
+}
+
+#[test]
+fn a_video_keeps_the_screen_on_until_its_window_is_hidden() {
+    let idle = "[idle]\ndim = 0\nlock = 0.01";
+    let mut desktop = Desktop::start_with(800, 600, "motion = false", idle);
+    let mut app = App::open(&desktop, "Video", RED, (300, 200));
+    app.keep_screen_on();
+    thread::sleep(Duration::from_millis(1500));
+    assert!(!desktop.wait(|_| true).locked);
+    desktop.press(&[SUPER, N]);
+    desktop.wait(|state| state.locked);
 }

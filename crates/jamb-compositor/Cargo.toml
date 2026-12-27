@@ -10,9 +10,11 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+futures.workspace = true
 jamb-control.workspace = true
 jamb-desk.workspace = true
 jamb-look.workspace = true
+jamb-status.workspace = true
 png.workspace = true
 serde.workspace = true
 smithay.workspace = true
@@ -21,6 +23,7 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 xcursor.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 rustix.workspace = true

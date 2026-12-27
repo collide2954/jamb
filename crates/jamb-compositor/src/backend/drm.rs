@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice};
-use smithay::backend::drm::compositor::FrameFlags;
+use smithay::backend::drm::compositor::{DrmCompositor, FrameFlags};
 use smithay::backend::drm::exporter::gbm::GbmFramebufferExporter;
 use smithay::backend::drm::output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements};
 use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmEvent, DrmNode};
@@ -123,6 +123,18 @@ impl Session {
         Ok(true)
     }
 
+    pub fn turn_off(&mut self) -> bool {
+        if !self.seat.is_active() {
+            return false;
+        }
+        for (output, screen) in self.screens.values() {
+            if let Err(error) = screen.with_compositor(DrmCompositor::clear) {
+                tracing::warn!("Could not turn {} off: {error}", output.name());
+            }
+        }
+        true
+    }
+
     fn connect(&mut self, connector: &connector::Info, crtc: crtc::Handle) -> Result<Output> {
         let name = format!("{}-{}", connector.interface().as_str(), connector.interface_id());
         let preferred = |mode: &&smithay::reexports::drm::control::Mode| {
@@ -210,6 +222,7 @@ pub fn start(jamb: &mut Jamb) -> Result<()> {
                 tracing::error!("Could not use the screens again: {error}");
             }
             scan(jamb);
+            jamb.active();
             jamb.restart_drawing();
         }
     });
