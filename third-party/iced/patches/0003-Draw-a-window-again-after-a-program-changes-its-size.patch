@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The Jamb Authors <jamb@localhost>
+Date: Sun, 27 Dec 2026 14:29:23 -0600
+Subject: [PATCH] Draw a window again after a program changes its size
+
+winit applies the new size of a Wayland window at once and returns it, without
+an event. The interface kept its old size, so the compositor stretched or
+squeezed the picture into the new window.
+
+diff --git a/iced_winit/src/lib.rs b/iced_winit/src/lib.rs
+index fe3269c..ea417a0 100644
+--- a/iced_winit/src/lib.rs
++++ b/iced_winit/src/lib.rs
+@@ -1446,7 +1446,7 @@ fn run_action<'a, P, C>(
+             }
+             window::Action::Resize(id, size) => {
+                 if let Some(window) = window_manager.get_mut(id) {
+-                    let _ = window.raw.request_inner_size(
++                    let resized = window.raw.request_inner_size(
+                         winit::dpi::LogicalSize {
+                             width: size.width,
+                             height: size.height,
+@@ -1455,6 +1455,26 @@ fn run_action<'a, P, C>(
+                             window.state.scale_factor(),
+                         )),
+                     );
++
++                    // A size that applies at once comes without an event.
++                    if let Some(new_size) = resized
++                        && Size::new(new_size.width, new_size.height)
++                            != window.state.physical_size()
++                    {
++                        let event =
++                            winit::event::WindowEvent::Resized(new_size);
++                        window.state.update(program, &window.raw, &event);
++
++                        if let Some(event) = conversion::window_event(
++                            event,
++                            window.state.scale_factor(),
++                            window.state.modifiers(),
++                        ) {
++                            events.push((id, event));
++                        }
++
++                        window.raw.request_redraw();
++                    }
+                 }
+             }
+             window::Action::SetMinSize(id, size) => {

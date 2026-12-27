@@ -20,5 +20,6 @@ For a new version of iced, change the versions and the digests in `crates.txt` f
 |:--|:--|
 | Draw all of the changed parts in the software renderer | [genie](https://github.com/collide2954/genie), commit a133bfe |
 | Compare the shapes of a canvas one by one in the software renderer | [genie](https://github.com/collide2954/genie), commit 110c167 |
+| Draw a window again after a program changes its size | Jamb |
 
 iced has the MIT License. Refer to [LICENSE](LICENSE).

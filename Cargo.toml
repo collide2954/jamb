@@ -47,6 +47,7 @@ xcursor = "0.3.12"
 # Refer to third-party/iced/README.md.
 [patch.crates-io]
 iced_tiny_skia = { path = "third-party/iced/iced_tiny_skia" }
+iced_winit = { path = "third-party/iced/iced_winit" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
