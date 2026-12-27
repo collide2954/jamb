@@ -18,6 +18,7 @@ permits forks.
 | `jamb-compositor` | The compositor on Smithay |
 | `jamb-bar` | The bar with the workspaces, the window names and the clock |
 | `jamb-launcher` | The launcher, the window list and the key list |
+| `jamb-notifications` | The cards with notifications, and the panel of the clock with the month and the list |
 
 `third-party/iced` has the changed crates of iced, with a patch and a reason for each change.
 
@@ -39,6 +40,7 @@ podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 | Super+Space | Open the launcher with the windows, the apps and the actions |
 | Super+Tab | List the windows |
 | Super+/ | List all keys |
+| Super+M | List the notifications |
 | Super+Enter | Open a terminal |
 | Super+Q | Close the window |
 | Super+N | Hide the window |
@@ -52,4 +54,4 @@ Each action in the launcher shows its keys. The file `~/.config/jamb/compositor.
 
 ## License
 
-Jamb has the [Apache License 2.0](LICENSE).
+Jamb has the [Apache License 2.0](LICENSE). Its icons are from [Lucide](https://lucide.dev), with [their own licenses](third-party/lucide/LICENSE).

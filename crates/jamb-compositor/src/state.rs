@@ -37,9 +37,10 @@ use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::xdg_activation::XdgActivationState;
 
 use crate::backend::{Backend, Kind};
+use crate::cards::Card;
 use crate::control::Control;
 use crate::cursor::Cursors;
-use crate::launcher::Launcher;
+use crate::overlay::Overlay;
 use crate::render::Line;
 use crate::settings::Settings;
 use crate::{session, shell};
@@ -71,9 +72,12 @@ pub struct Jamb {
     /// Windows without a first frame, whose size is still unknown.
     pub unopened: Vec<Window>,
     pub bars: Vec<Window>,
-    pub launcher: Option<Launcher>,
-    /// The number of starts of the launcher.
-    pub launches: u64,
+    pub cards: Vec<Card>,
+    pub overlay: Option<Overlay>,
+    /// The number of overlays that this session has opened.
+    pub overlays: u64,
+    /// The number of notifications that the user has not seen in the list.
+    pub unread: u32,
     pub next_id: WindowId,
 
     _seat: Seat<Self>,
@@ -205,8 +209,10 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         windows: BTreeMap::new(),
         unopened: Vec::new(),
         bars: Vec::new(),
-        launcher: None,
-        launches: 0,
+        cards: Vec::new(),
+        overlay: None,
+        overlays: 0,
+        unread: 0,
         next_id: 1,
         _seat: seat,
         keyboard,
@@ -410,10 +416,10 @@ impl Jamb {
         self.clock.now().as_millis()
     }
 
-    /// Moves the keyboard focus to the launcher, or without one to the focused window.
+    /// Moves the keyboard focus to the launcher or the panel, or without them to the focused window.
     pub fn focus_keyboard(&mut self) {
         let focused = || Some(&self.windows.get(&self.desk.focused()?)?.window);
-        let window = self.launcher.as_ref().and_then(Launcher::window).or_else(focused);
+        let window = self.overlay.as_ref().and_then(Overlay::window).or_else(focused);
         let surface = window.and_then(|window| Some(window.toplevel()?.wl_surface().clone()));
         if self.keyboard.current_focus() != surface {
             let keyboard = self.keyboard.clone();

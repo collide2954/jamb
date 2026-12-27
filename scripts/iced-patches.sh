@@ -40,6 +40,8 @@ releases() {
     tar -xzf "${file}" -C "$1"
     mv "$1/${name}-${version}" "$1/${name}"
     rm -f "${file}" "$1/${name}"/{.cargo-ok,.cargo_vcs_info.json,Cargo.lock,Cargo.toml.orig,README.md}
+    # Only the tests and the examples of cosmic-text use these.
+    rm -rf "$1/${name}"/{fonts,sample,screenshots}
   done < "${crates}"
 }
 

@@ -199,7 +199,9 @@ impl Jamb {
         let scale = output.current_scale().fractional_scale();
         let colors = colors(self.settings.scheme);
         let at = self.pointer.current_location();
-        let Self { backend, space, desk, windows, launcher, cursor, cursors, drag_icon, .. } = self;
+        let Self {
+            backend, space, desk, windows, cards, overlay, cursor, cursors, drag_icon, ..
+        } = self;
 
         let mut elements = |renderer: &mut GlesRenderer| {
             let mut elements = Vec::new();
@@ -222,10 +224,11 @@ impl Jamb {
                     let color = line_color(desk, *id, &colors);
                     elements.extend(opened.line.elements(frame, paint(color)));
                 }
-                if let Some(launcher) = launcher
-                    && launcher.window() == Some(window)
-                {
-                    elements.extend(launcher.line.elements(frame, paint(colors.line)));
+                let card = cards.iter_mut().find(|card| card.window == *window);
+                let above = overlay.as_mut().filter(|overlay| overlay.window() == Some(window));
+                let lines = card.map(|card| &mut card.line).into_iter();
+                for line in lines.chain(above.map(|overlay| &mut overlay.line)) {
+                    elements.extend(line.elements(frame, paint(colors.line)));
                 }
                 elements.extend(content(window, renderer, frame, scale));
             }

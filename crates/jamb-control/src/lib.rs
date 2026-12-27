@@ -24,6 +24,27 @@ pub enum Scheme {
     Dark,
 }
 
+/// The app ID of the window of a panel.
+pub const PANEL: &str = "jamb-panel";
+
+/// The app ID of a card with a notification.
+pub const CARD: &str = "jamb-card";
+
+/// A panel that opens below its place in the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Panel {
+    /// The month and the notifications.
+    Clock,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenPanel {
+    pub panel: Panel,
+    /// The name of the output.
+    pub output: String,
+}
+
 /// The state of the desktop that the components show.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
@@ -34,6 +55,9 @@ pub struct State {
     /// The windows by their last use, the most recent one first.
     pub recent: Vec<u64>,
     pub actions: Vec<Action>,
+    pub panel: Option<OpenPanel>,
+    /// The number of notifications that the user has not seen in the list.
+    pub unread: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +111,15 @@ pub enum Command {
     Start {
         app: String,
         program: Vec<String>,
+    },
+    /// Opens a panel on an output, or closes it if it is open there.
+    Panel {
+        panel: Panel,
+        output: String,
+    },
+    /// Reports the number of notifications that the user has not seen in the list.
+    Unread {
+        count: u32,
     },
     /// Presses or releases a key by its Linux input code. Only the headless compositor accepts it.
     Key {
@@ -182,6 +215,8 @@ mod tests {
                 name: "Close the window".into(),
                 keys: vec!["Super+Q".into()],
             }],
+            panel: Some(OpenPanel { panel: Panel::Clock, output: "eDP-1".into() }),
+            unread: 2,
         }
     }
 

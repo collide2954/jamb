@@ -2,7 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use jamb_control::{State, Window};
+use jamb_control::{Panel, State, Window};
+
+/// Returns true if a panel is open on this output.
+pub fn shows_panel(state: &State, panel: Panel, output: &str) -> bool {
+    state.panel.as_ref().is_some_and(|open| open.panel == panel && open.output == output)
+}
 
 /// The widest name of a window in logical pixels.
 pub const WIDEST: f32 = 220.0;
@@ -56,6 +61,7 @@ pub fn difference<Id: Copy>(state: &State, bars: &BTreeMap<Id, String>) -> (Vec<
 
 #[cfg(test)]
 mod tests {
+    use jamb_control::OpenPanel;
     use jamb_control::Output;
 
     use super::*;
@@ -117,5 +123,14 @@ mod tests {
     fn each_screen_gets_one_bar() {
         let bars = BTreeMap::from([(1, "eDP-1".to_owned()), (2, "HDMI-1".to_owned())]);
         assert_eq!(difference(&state(), &bars), (vec!["DP-1".to_owned()], vec![2]));
+    }
+
+    #[test]
+    fn the_clock_marks_the_panel_on_its_own_output() {
+        let open = OpenPanel { panel: Panel::Clock, output: "eDP-1".into() };
+        let state = State { panel: Some(open), ..State::default() };
+        assert!(shows_panel(&state, Panel::Clock, "eDP-1"));
+        assert!(!shows_panel(&state, Panel::Clock, "DP-1"));
+        assert!(!shows_panel(&State::default(), Panel::Clock, "eDP-1"));
     }
 }

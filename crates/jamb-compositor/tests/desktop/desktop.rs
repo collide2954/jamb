@@ -43,6 +43,7 @@ impl Desktop {
             .env("XDG_RUNTIME_DIR", folder.path())
             .env("XDG_CONFIG_HOME", folder.path().join("config"))
             .env("JAMB_BAR", "none")
+            .env("JAMB_NOTIFICATIONS", "none")
             // The tests open the window of the launcher themselves.
             .env("JAMB_LAUNCHER", "/usr/bin/true")
             .stdin(Stdio::null())
@@ -59,7 +60,11 @@ impl Desktop {
         };
         let (forward, received) = channel();
         thread::spawn(move || {
-            states.map_while(Result::ok).try_for_each(|state| forward.send(state))
+            for state in states.map_while(Result::ok) {
+                if forward.send(state).is_err() {
+                    return;
+                }
+            }
         });
         let mut desktop = Self { process, folder, sender, states: received, state: None };
         desktop.wait(|state| !state.outputs.is_empty());

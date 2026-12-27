@@ -103,6 +103,11 @@ impl App {
         Self::connect(desktop, "jamb-wayland-1/components", LAUNCHER, color, None, size)
     }
 
+    /// Opens a card or a panel by its app ID.
+    pub fn open_part(desktop: &Desktop, name: &str, color: Color, size: (i32, i32)) -> Self {
+        Self::connect(desktop, "jamb-wayland-1/components", name, color, None, size)
+    }
+
     fn connect(
         desktop: &Desktop,
         socket: &str,
@@ -136,7 +141,7 @@ impl App {
         let toplevel = window.get_toplevel(&handle, ());
         toplevel.set_title(title.into());
         let example = format!("org.example.{title}");
-        toplevel.set_app_id(if title == LAUNCHER { title.into() } else { example });
+        toplevel.set_app_id(if title.starts_with("jamb-") { title.into() } else { example });
         surface.commit();
         inner.surface = Some(surface);
         inner.window = Some(window);

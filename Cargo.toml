@@ -19,6 +19,7 @@ jamb-desk = { path = "crates/jamb-desk" }
 jamb-look = { path = "crates/jamb-look" }
 jamb-widgets = { path = "crates/jamb-widgets" }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+lucide-icons = "1.96.0"
 png = "0.18.1"
 proptest = "1.12.0"
 rustix = { version = "1.1.2", features = ["event", "thread", "time"] }
@@ -44,9 +45,11 @@ tracing-subscriber = { version = "0.3.20", default-features = false, features = 
 wayland-client = "0.31.11"
 wayland-protocols = { version = "0.32.9", features = ["client", "unstable"] }
 xcursor = "0.3.12"
+zbus = { version = "6.9.0", default-features = false, features = ["default-rt", "p2p", "service"] }
 
 # Refer to third-party/iced/README.md.
 [patch.crates-io]
+cosmic-text = { path = "third-party/iced/cosmic-text" }
 iced_tiny_skia = { path = "third-party/iced/iced_tiny_skia" }
 iced_winit = { path = "third-party/iced/iced_winit" }
 

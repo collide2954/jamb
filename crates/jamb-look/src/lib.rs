@@ -104,6 +104,9 @@ pub const TEXT_SIZE: f32 = 13.0;
 /// The size of secondary text, such as a time or a shortcut.
 pub const SMALL_TEXT_SIZE: f32 = 11.0;
 
+/// The size of an icon.
+pub const ICON_SIZE: f32 = 16.0;
+
 /// The space inside a control.
 pub const SPACE_INSIDE: f32 = 4.0;
 

@@ -1,6 +1,6 @@
 //! The windows of the apps and the bars.
 
-use jamb_control::{BAR_HEIGHT, State};
+use jamb_control::{BAR_HEIGHT, CARD, State};
 use jamb_desk::{Place, Rect, WindowId};
 use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType,
@@ -23,7 +23,7 @@ use smithay::wayland::shell::xdg::{
 };
 use smithay::{delegate_xdg_decoration, delegate_xdg_shell};
 
-use crate::launcher;
+use crate::overlay::Overlay;
 use crate::render::Line;
 use crate::state::{Client, Jamb, Opened, Resize};
 
@@ -88,7 +88,8 @@ impl Jamb {
             self.space.map_element(opened.window.clone(), location, false);
         }
         self.arrange_bars();
-        self.place_launcher();
+        self.place_cards();
+        self.place_overlay();
         self.focus_keyboard();
         self.report();
         self.queue_draw();
@@ -141,6 +142,8 @@ impl Jamb {
             windows: windows.collect(),
             recent: self.desk.recent().to_vec(),
             actions: self.settings.actions(),
+            panel: self.overlay.as_ref().and_then(Overlay::panel).cloned(),
+            unread: self.unread,
         };
         self.control.report(state);
     }
@@ -151,7 +154,7 @@ impl Jamb {
             self.commit_unopened(index);
         } else if let Some(id) = self.id_of(surface) {
             self.commit_window(id);
-        } else if !self.commit_launcher(surface) {
+        } else if !self.commit_overlay(surface) && !self.commit_card(surface) {
             self.commit_bar(surface);
         }
     }
@@ -161,10 +164,15 @@ impl Jamb {
             return;
         };
         // The first commit comes after the name of the app, and before the first frame.
-        if self.bars.get(index).is_some_and(|bar| app_id(bar) == launcher::APP_ID) {
+        let name = self.bars.get(index).map_or_default(app_id);
+        if Overlay::has_name(&name) {
             let window = self.bars.remove(index);
-            self.adopt_launcher(&window);
-            self.commit_launcher(surface);
+            self.adopt_overlay(&window, &name);
+            self.commit_overlay(surface);
+        } else if name == CARD {
+            let window = self.bars.remove(index);
+            self.adopt_card(window);
+            self.commit_card(surface);
         } else if let Some(bar) = self.bars.get(index) {
             bar.on_commit();
             if let Some(toplevel) =
@@ -373,8 +381,9 @@ impl XdgShellHandler for Jamb {
             let bar = self.bars.remove(bar);
             self.space.unmap_elem(&bar);
         }
-        if self.launcher.as_ref().is_some_and(|launcher| launcher.owns(surface)) {
-            self.close_launcher();
+        self.close_card(surface);
+        if self.overlay.as_ref().is_some_and(|overlay| overlay.owns(surface)) {
+            self.close_overlay();
         }
         if let Some(id) = self.id_of(surface) {
             self.desk.close(id);

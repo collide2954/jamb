@@ -10,10 +10,10 @@ use iced::futures::channel::mpsc::UnboundedReceiver;
 use iced::widget::text::Wrapping;
 use iced::widget::{Space, button, column, container, mouse_area, responsive, row, space, text};
 use iced::window::settings::PlatformSpecific;
-use iced::{Alignment, Background, Border, Element, Fill, Size, Task, Theme, theme, window};
-use jamb_control::{BAR_HEIGHT, Command, Sender, State, Window};
-use jamb_look::{Colors, RADIUS, SPACE, TEXT_SIZE, colors};
-use jamb_widgets::{cut, measure, paint};
+use iced::{Alignment, Element, Fill, Size, Task, Theme, theme, window};
+use jamb_control::{BAR_HEIGHT, Command, Panel, Sender, State, Window};
+use jamb_look::{Colors, SPACE, SPACE_INSIDE, TEXT_SIZE, colors};
+use jamb_widgets::{Icon, cut, flat, icon, measure, paint};
 
 /// The height of the bar above its line.
 #[expect(clippy::cast_precision_loss, reason = "The height is a small number")]
@@ -48,7 +48,7 @@ fn main() -> Result<()> {
         Bar::new(sender, states)
     };
     iced::daemon(start, Bar::update, Bar::view)
-        .settings(jamb_widgets::settings("jamb-bar"))
+        .settings(jamb_widgets::settings_with_icons("jamb-bar"))
         .title(Bar::title)
         .style(Bar::style)
         .run()?;
@@ -141,13 +141,30 @@ impl Bar {
             let width = model::name_width(windows.len(), size.width);
             row(windows.into_iter().map(|window| name(window, width, colors))).into()
         });
-        let clock = container(text(&self.clock)).padding([0.0, SPACE]);
-        let content = row![row(workspaces), Space::new().width(SPACE), names, clock]
+        let content = row![row(workspaces), Space::new().width(SPACE), names, self.clock(output)]
             .height(HEIGHT)
             .align_y(Alignment::Center);
         let line =
             container(space()).width(Fill).height(1).style(move |_| paint(colors.line).into());
         column![content, line].into()
+    }
+
+    /// The clock with the number of new notifications. A click opens or closes its panel.
+    fn clock(&self, output: &str) -> Element<'_, Message> {
+        let new = (self.state.unread > 0).then(|| {
+            row![icon(Icon::Bell), text(self.state.unread)]
+                .spacing(SPACE_INSIDE)
+                .align_y(Alignment::Center)
+        });
+        let content = row![new, text(&self.clock)].spacing(SPACE).align_y(Alignment::Center);
+        let command = Command::Panel { panel: Panel::Clock, output: output.to_owned() };
+        item(
+            container(content).padding([0.0, SPACE]).into(),
+            self.colors(),
+            model::shows_panel(&self.state, Panel::Clock, output),
+        )
+        .on_press(Message::Send(command))
+        .into()
     }
 }
 
@@ -171,17 +188,5 @@ fn item(
     selected: bool,
 ) -> button::Button<'_, Message> {
     let content = container(content).center_y(Fill);
-    button(content).padding(0).height(HEIGHT).style(move |_, status| {
-        let background = match status {
-            _ if selected => Some(colors.selected),
-            button::Status::Hovered | button::Status::Pressed => Some(colors.hovered),
-            _ => None,
-        };
-        button::Style {
-            background: background.map(|color| Background::Color(paint(color))),
-            text_color: paint(colors.text),
-            border: Border::default().rounded(RADIUS),
-            ..button::Style::default()
-        }
-    })
+    button(content).padding(0).height(HEIGHT).style(move |_, status| flat(colors, selected, status))
 }

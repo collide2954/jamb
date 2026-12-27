@@ -12,6 +12,7 @@ repository.workspace = true
 iced.workspace = true
 jamb-control.workspace = true
 jamb-look.workspace = true
+lucide-icons.workspace = true
 
 [lints]
 workspace = true

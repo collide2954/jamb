@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{env, fmt, fs, io};
 
-use jamb_control::Scheme;
+use jamb_control::{Panel, Scheme};
 use jamb_desk::Direction;
 use serde::Deserialize;
 use smithay::input::keyboard::{Keysym, ModifiersState, xkb};
@@ -63,6 +63,7 @@ pub enum Action {
     Workspace(u8),
     Send(u8),
     Open(List),
+    Panel(Panel),
     LogOut,
 }
 
@@ -86,6 +87,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Super+Space", "launcher"),
     ("Super+Tab", "windows"),
     ("Super+/", "keys"),
+    ("Super+M", "notifications"),
     ("Super+Return", "run ptyxis --new-window"),
     ("Super+Q", "close"),
     ("Super+N", "hide"),
@@ -245,6 +247,7 @@ impl Action {
             Self::Open(List::All) => "Open the launcher",
             Self::Open(List::Windows) => "List the windows",
             Self::Open(List::Keys) => "List the keys",
+            Self::Panel(Panel::Clock) => "List the notifications",
             Self::LogOut => "Log out",
         };
         name.to_owned()
@@ -266,6 +269,7 @@ impl Action {
             ["launcher"] => Self::Open(List::All),
             ["windows"] => Self::Open(List::Windows),
             ["keys"] => Self::Open(List::Keys),
+            ["notifications"] => Self::Panel(Panel::Clock),
             ["log", "out"] => Self::LogOut,
             _ => return None,
         })
@@ -292,6 +296,7 @@ impl fmt::Display for Action {
             Self::Open(List::All) => f.write_str("launcher"),
             Self::Open(List::Windows) => f.write_str("windows"),
             Self::Open(List::Keys) => f.write_str("keys"),
+            Self::Panel(Panel::Clock) => f.write_str("notifications"),
             Self::LogOut => f.write_str("log out"),
         }
     }

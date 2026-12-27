@@ -17,6 +17,7 @@ const K: u32 = 37;
 const SHIFT: u32 = 42;
 const N: u32 = 49;
 const SPACE: u32 = 57;
+const M: u32 = 50;
 const UP: u32 = 103;
 const LEFT: u32 = 105;
 const RIGHT: u32 = 106;
@@ -491,4 +492,104 @@ fn a_component_runs_actions_and_starts_apps() {
         assert!(start.elapsed().as_secs() < 20, "The app did not start");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+}
+
+/// Opens an app and then a panel by a command of the bar.
+fn with_panel() -> (Desktop, App, App) {
+    use jamb_control::{Command, OpenPanel, PANEL, Panel};
+    let mut desktop = Desktop::start(800, 600);
+    let app = App::open(&desktop, "Notes", RED, (300, 200));
+    let state = desktop.wait(|state| state.windows.len() == 1);
+    let output = state.outputs[0].name.clone();
+    desktop.send(&Command::Panel { panel: Panel::Clock, output: output.clone() });
+    let open = OpenPanel { panel: Panel::Clock, output };
+    desktop.wait(|state| state.panel.as_ref() == Some(&open));
+    let panel = App::open_part(&desktop, PANEL, GREEN, (360, 300));
+    (desktop, app, panel)
+}
+
+#[test]
+fn a_panel_opens_below_the_bar_at_the_right() {
+    let (mut desktop, mut app, mut panel) = with_panel();
+    let shown = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((431, 35, 360, 300));
+    assert_eq!(desktop.picture_with(shown), None);
+    desktop.press(&[A]);
+    panel.wait(|event| *event == Event::Key(A, false));
+
+    desktop.press(&[SUPER, M]);
+    panel.wait(|event| *event == Event::Close);
+    desktop.wait(|state| state.panel.is_none());
+    desktop.press(&[J]);
+    app.wait(|event| *event == Event::Key(J, false));
+    assert!(!has_key(&app, A) && !has_key(&panel, J));
+}
+
+#[test]
+fn a_panel_closes_after_a_click_beside_it_but_not_on_the_bar() {
+    let (mut desktop, _app, mut panel) = with_panel();
+    let output = desktop.wait(|_| true).outputs[0].name.clone();
+    let mut bar = App::open_component(&desktop, &output, BLUE);
+    let drawn = |picture: &desktop::Picture| picture.area_of(BLUE) == Some((0, 0, 800, 26));
+    assert_eq!(desktop.picture_with(drawn), None);
+    desktop.press(&[A]);
+    panel.wait(|event| *event == Event::Key(A, false));
+
+    desktop.pointer(700, 10);
+    desktop.click(BUTTON_LEFT);
+    bar.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
+    assert!(desktop.wait(|_| true).panel.is_some());
+
+    desktop.pointer(50, 400);
+    desktop.click(BUTTON_LEFT);
+    panel.wait(|event| *event == Event::Close);
+    desktop.wait(|state| state.panel.is_none());
+}
+
+#[test]
+fn a_command_that_leaves_the_panel_closes_it() {
+    let (mut desktop, _app, mut panel) = with_panel();
+    let id = desktop.wait(|_| true).windows[0].id;
+    desktop.send(&jamb_control::Command::Unread { count: 3 });
+    assert!(desktop.wait(|state| state.unread == 3).panel.is_some());
+    desktop.send(&jamb_control::Command::Focus { id });
+    panel.wait(|event| *event == Event::Close);
+    desktop.wait(|state| state.panel.is_none());
+}
+
+#[test]
+fn a_panel_that_does_not_appear_gives_the_keys_back() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.press(&[SUPER, M]);
+    desktop.wait(|state| state.panel.is_some());
+    desktop.wait(|state| state.panel.is_none());
+    desktop.press(&[J]);
+    app.wait(|event| *event == Event::Key(J, false));
+}
+
+#[test]
+fn cards_are_below_each_other_and_leave_the_keyboard_alone() {
+    use jamb_control::CARD;
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    app.wait(|event| *event == Event::Focus(true));
+    let first = App::open_part(&desktop, CARD, GREEN, (360, 60));
+    let one = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((431, 35, 360, 60));
+    assert_eq!(desktop.picture_with(one), None);
+    let mut second = App::open_part(&desktop, CARD, BLUE, (360, 80));
+    // The gap of 8 pixels is between the lines of the cards.
+    let two = |picture: &desktop::Picture| picture.area_of(BLUE) == Some((431, 105, 360, 80));
+    assert_eq!(desktop.picture_with(two), None);
+
+    desktop.pointer(500, 120);
+    desktop.click(BUTTON_LEFT);
+    second.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
+    desktop.press(&[J]);
+    app.wait(|event| *event == Event::Key(J, false));
+
+    drop(first);
+    let moved = |picture: &desktop::Picture| picture.area_of(BLUE) == Some((431, 35, 360, 80));
+    assert_eq!(desktop.picture_with(moved), None);
+    desktop.wait(|state| state.windows.len() == 1);
 }

@@ -3,12 +3,20 @@
 use std::sync::Mutex;
 use std::{process, thread};
 
+pub use lucide_icons::Icon;
+
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{self, LineHeight, Paragraph as _, Shaping};
+use iced::font::Weight;
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use iced::{Font, Pixels, Settings, Size};
+use iced::widget::{Text, button, text as label};
+use iced::{Background, Border, Font, Pixels, Settings, Size};
 use jamb_control::{State, States};
-use jamb_look::{Color, FONT, TEXT_SIZE};
+use jamb_look::{Color, Colors, FONT, ICON_SIZE, RADIUS, TEXT_SIZE};
+use lucide_icons::LUCIDE_FONT_BYTES;
+
+/// The font of a heading.
+pub const BOLD: Font = Font { weight: Weight::Bold, ..Font::with_name(FONT) };
 
 /// Returns the settings of a program with its name.
 pub fn settings(name: &str) -> Settings {
@@ -18,6 +26,17 @@ pub fn settings(name: &str) -> Settings {
         default_text_size: Pixels(TEXT_SIZE),
         ..Settings::default()
     }
+}
+
+/// Returns the settings of a program that shows icons.
+pub fn settings_with_icons(name: &str) -> Settings {
+    Settings { fonts: vec![LUCIDE_FONT_BYTES.into()], ..settings(name) }
+}
+
+/// Shows an icon of Lucide.
+pub fn icon<'a>(icon: Icon) -> Text<'a> {
+    // The line height keeps the icon in the middle of its row.
+    label(char::from(icon)).font(Font::with_name("lucide")).size(ICON_SIZE).line_height(1.0)
 }
 
 /// Moves a value into the start function of iced, which runs only once.
@@ -50,20 +69,52 @@ pub fn paint(color: Color) -> iced::Color {
     iced::Color::from_rgba(color.red, color.green, color.blue, color.opacity)
 }
 
-/// Returns the width of a line of text.
-pub fn measure(content: &str, size: f32) -> f32 {
+/// The look of a button without a background of its own, as in a bar or in a row of tools.
+pub fn flat(colors: Colors, selected: bool, status: button::Status) -> button::Style {
+    let background = match status {
+        _ if selected => Some(colors.selected),
+        button::Status::Hovered | button::Status::Pressed => Some(colors.hovered),
+        _ => None,
+    };
+    button::Style {
+        background: background.map(|color| Background::Color(paint(color))),
+        text_color: paint(colors.text),
+        border: Border::default().rounded(RADIUS),
+        ..button::Style::default()
+    }
+}
+
+fn paragraph(content: &str, size: f32, font: Font, width: Option<f32>) -> Paragraph {
+    let wrapping = if width.is_some() { WRAPPING } else { text::Wrapping::None };
     Paragraph::with_text(text::Text {
         content,
-        bounds: Size::INFINITE,
+        bounds: Size::new(width.unwrap_or(f32::INFINITY), f32::INFINITY),
         size: Pixels(size),
         line_height: LineHeight::default(),
-        font: Font::with_name(FONT),
+        font,
         align_x: text::Alignment::Left,
         align_y: iced::alignment::Vertical::Top,
         shaping: Shaping::Advanced,
-        wrapping: text::Wrapping::None,
+        wrapping,
     })
-    .min_width()
+}
+
+/// The wrapping of a text with more than one line.
+pub const WRAPPING: text::Wrapping = text::Wrapping::WordOrGlyph;
+
+/// Returns the width of a line of text.
+pub fn measure(content: &str, size: f32) -> f32 {
+    paragraph(content, size, Font::with_name(FONT), None).min_width()
+}
+
+/// Returns the width of a line of bold text.
+pub fn measure_bold(content: &str) -> f32 {
+    paragraph(content, TEXT_SIZE, BOLD, None).min_width()
+}
+
+/// Returns the height of a text that wraps at a width.
+pub fn measure_height(content: &str, width: f32) -> f32 {
+    paragraph(content, TEXT_SIZE, Font::with_name(FONT), Some(width)).min_height()
 }
 
 /// Cuts a string at its end until it fits into a width.

@@ -5,12 +5,13 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use jamb_control::{Command, State, decode, encode};
+use jamb_control::{Command, OpenPanel, State, decode, encode};
 use smithay::backend::input::{ButtonState, KeyState};
 use smithay::input::keyboard::Keycode;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 
+use crate::overlay::Kind;
 use crate::session;
 use crate::settings::Action;
 use crate::state::Jamb;
@@ -109,6 +110,17 @@ impl Jamb {
             tracing::warn!("Only the headless compositor accepts simulated input");
             return;
         }
+        let leaves_panel = matches!(
+            command,
+            Command::Show { .. }
+                | Command::Focus { .. }
+                | Command::Hide { .. }
+                | Command::Run { .. }
+                | Command::Start { .. }
+        );
+        if leaves_panel {
+            self.close_panel();
+        }
         let time = self.milliseconds();
         match command {
             Command::Show { output, workspace } => {
@@ -132,6 +144,14 @@ impl Jamb {
                 }
             }
             Command::Start { app, program } => session::spawn(self, &app, &program),
+            Command::Panel { panel, output } => {
+                self.desk.activate_output(&output);
+                self.toggle_overlay(Kind::Panel(OpenPanel { panel, output }));
+            }
+            Command::Unread { count } => {
+                self.unread = count;
+                self.report();
+            }
             Command::Key { code, pressed } => {
                 let state = if pressed { KeyState::Pressed } else { KeyState::Released };
                 self.key(Keycode::new(code + 8), state, time);

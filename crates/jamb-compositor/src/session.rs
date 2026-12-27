@@ -26,7 +26,7 @@ pub fn environment(sockets: &Sockets, control: &Path) -> Vec<(&'static str, Stri
     ]
 }
 
-/// Starts the bar. systemd does this in a session, and starts it again after a crash.
+/// Starts the components that always run. systemd does this in a session, and starts them again after a crash.
 pub fn start(jamb: &Jamb, kind: &Kind) {
     if *kind == Kind::Session {
         let mut update = Command::new("dbus-update-activation-environment");
@@ -41,8 +41,11 @@ pub fn start(jamb: &Jamb, kind: &Kind) {
         });
         return;
     }
-    if let Some(bar) = component(jamb, "jamb-bar", "JAMB_BAR") {
-        run(bar);
+    let components = [("jamb-bar", "JAMB_BAR"), ("jamb-notifications", "JAMB_NOTIFICATIONS")];
+    for (name, variable) in components {
+        if let Some(command) = component(jamb, name, variable) {
+            run(command);
+        }
     }
 }
 

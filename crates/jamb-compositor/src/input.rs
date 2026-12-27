@@ -1,5 +1,6 @@
 //! The keyboard and the pointer.
 
+use jamb_control::OpenPanel;
 use jamb_desk::{Rect, WindowId};
 use smithay::backend::input::{
     AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
@@ -9,6 +10,7 @@ use smithay::input::keyboard::{FilterResult, Keycode, Keysym};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
+use crate::overlay::Kind;
 use crate::session;
 use crate::settings::Action;
 use crate::state::{Jamb, Resize};
@@ -102,7 +104,13 @@ impl Jamb {
                 return;
             }
             Action::Open(list) => {
-                self.open_list(list);
+                self.toggle_overlay(Kind::List(list));
+                return;
+            }
+            Action::Panel(panel) => {
+                if let Some(output) = self.desk.active_output().map(|output| output.name.clone()) {
+                    self.toggle_overlay(Kind::Panel(OpenPanel { panel, output }));
+                }
                 return;
             }
             Action::LogOut => {
@@ -182,15 +190,19 @@ impl Jamb {
 
         let at = pointer.current_location();
         let mut window = self.space.element_under(at).map(|(window, _)| window.clone());
-        if let Some(launcher) = &self.launcher {
-            if window.is_some() && window.as_ref() == launcher.window() {
+        if let Some(overlay) = &self.overlay {
+            if window.is_some() && window.as_ref() == overlay.window() {
                 pointer.button(self, &event);
                 pointer.frame(self);
                 return;
             }
-            // A click beside the launcher closes it.
-            self.close_launcher();
-            window = self.space.element_under(at).map(|(window, _)| window.clone());
+            // A click beside the launcher or a panel closes it. The bar closes a panel itself, because the same click
+            // would otherwise open it again.
+            let on_bar = window.as_ref().is_some_and(|window| self.bars.contains(window));
+            if !on_bar || overlay.panel().is_none() {
+                self.close_overlay();
+                window = self.space.element_under(at).map(|(window, _)| window.clone());
+            }
         }
         let id = window.and_then(|window| self.id_of(window.toplevel()?.wl_surface()));
         let edge = if self.surface_at(at).is_none() { self.edge_at(at) } else { None };

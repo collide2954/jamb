@@ -1,3 +1,4 @@
 # The changed crates, with their version and the SHA-256 digest of the file on crates.io.
 iced_tiny_skia 0.14.1 c267596d742714b1853cc10c3983a367762816fc4836bd3b79f76ce76787d6f8
 iced_winit 0.14.1 7589888c8e951899cc688247a69933bb7a0511f0b4b2e122ac3fcd5dacb37f72
+cosmic-text 0.15.0 173852283a9a57a3cbe365d86e74dc428a09c50421477d5ad6fe9d9509e37737
