@@ -1,0 +1,18 @@
+#!/bin/sh
+# Runs Jamb with the environment of a login shell, until the user logs out.
+if [ "${1:-}" != --login-shell ]; then
+  exec "${SHELL:-/bin/sh}" -l -c 'exec /usr/bin/jamb-session --login-shell'
+fi
+
+# A crash can leave the units and the environment of the last session behind.
+clean() {
+  systemctl --user stop jamb.target
+  systemctl --user unset-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
+    JAMB_SOCKET JAMB_COMPONENTS_DISPLAY
+}
+
+clean
+/usr/bin/jamb-compositor --session
+status=$?
+clean
+exit "$status"

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Jamb
+Comment=A desktop with floating windows and one thin bar
+Exec=/usr/bin/jamb-session
+TryExec=/usr/bin/jamb-compositor
+Type=Application
+DesktopNames=jamb

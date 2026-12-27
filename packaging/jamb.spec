@@ -1,0 +1,109 @@
+# There are no debug packages, so the build needs no debug information either. The programs keep the names of their
+# functions, with which a report of a crash is readable.
+%global debug_package %{nil}
+%global rustflags_debuginfo 0
+
+Name:           jamb
+Version:        2026.12.0
+# A build between two releases has `snapshot`, which sorts before the release.
+Release:        %{?snapshot:0.%{snapshot}}%{!?snapshot:1}%{?dist}
+Summary:        Wayland desktop with floating windows and one thin bar
+
+SourceLicense:  Apache-2.0 AND MIT
+# The licenses of the crates in all programs. `packaging/build.sh` compares this line with the build.
+License:        Apache-2.0
+URL:            https://github.com/collide2954/jamb
+Source0:        jamb-%{version}.tar.gz
+# The crates of Cargo.lock, so that the build needs no network.
+Source1:        jamb-%{version}-vendor.tar.zst
+
+ExclusiveArch:  x86_64
+
+BuildRequires:  cargo-rpm-macros >= 26
+BuildRequires:  desktop-file-utils
+BuildRequires:  gcc
+BuildRequires:  systemd-rpm-macros
+BuildRequires:  pkgconfig(egl)
+BuildRequires:  pkgconfig(gbm)
+BuildRequires:  pkgconfig(libinput)
+BuildRequires:  pkgconfig(libseat)
+BuildRequires:  pkgconfig(libudev)
+BuildRequires:  pkgconfig(wayland-server)
+BuildRequires:  pkgconfig(xkbcommon)
+
+Requires:       jamb-bar = %{version}-%{release}
+Requires:       jamb-compositor = %{version}-%{release}
+Requires:       dbus-tools
+Recommends:     ptyxis
+Recommends:     xdg-desktop-portal-gtk
+
+%description
+Jamb is a Wayland desktop. Windows float, and keys place them in halves, thirds
+and quarters. This package installs all components and the session for the login
+screen.
+
+%package compositor
+Summary:        Wayland compositor of Jamb
+Requires:       adwaita-cursor-theme
+Requires:       mesa-dri-drivers
+
+%description compositor
+The compositor of Jamb draws the windows, and reads the keyboard and the
+pointer.
+
+%package bar
+Summary:        Bar of Jamb
+Requires:       adwaita-sans-fonts
+
+%description bar
+The bar at the top of each screen shows the workspaces, the names of the
+windows and the clock.
+
+%prep
+%autosetup -a1
+%cargo_prep -v vendor
+
+%build
+%cargo_build
+%{cargo_license_summary}
+%{cargo_license} > LICENSE.dependencies
+%{cargo_vendor_manifest}
+
+%install
+install -Dpm 0755 target/rpm/jamb-compositor %{buildroot}%{_bindir}/jamb-compositor
+install -Dpm 0755 target/rpm/jamb-bar %{buildroot}%{_libexecdir}/jamb-bar
+install -Dpm 0755 data/jamb-session %{buildroot}%{_bindir}/jamb-session
+install -Dpm 0644 data/jamb.desktop -t %{buildroot}%{_datadir}/wayland-sessions
+install -Dpm 0644 data/jamb.target data/jamb-bar.service -t %{buildroot}%{_userunitdir}
+install -Dpm 0644 data/jamb-portals.conf -t %{buildroot}%{_datadir}/xdg-desktop-portal
+
+%check
+# The tests of the code run in CI before this build.
+desktop-file-validate %{buildroot}%{_datadir}/wayland-sessions/jamb.desktop
+nm --demangle %{buildroot}%{_bindir}/jamb-compositor | grep -q ' jamb_compositor::main$'
+nm --demangle %{buildroot}%{_libexecdir}/jamb-bar | grep -q ' jamb_bar::main$'
+
+%files
+%license LICENSE
+%{_bindir}/jamb-session
+%{_datadir}/wayland-sessions/jamb.desktop
+%{_datadir}/xdg-desktop-portal/jamb-portals.conf
+%{_userunitdir}/jamb.target
+
+%files compositor
+%license LICENSE
+%license LICENSE.dependencies
+%license cargo-vendor.txt
+%{_bindir}/jamb-compositor
+
+%files bar
+%license LICENSE
+%license LICENSE.dependencies
+%license cargo-vendor.txt
+%license third-party/iced/LICENSE
+%{_libexecdir}/jamb-bar
+%{_userunitdir}/jamb-bar.service
+
+%changelog
+* Sun Dec 27 2026 collide2954 <collide2954@users.noreply.github.com> - 2026.12.0-1
+- Start the package

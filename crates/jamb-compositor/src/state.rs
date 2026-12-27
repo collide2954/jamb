@@ -210,9 +210,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
     if !program.is_empty() {
         session::spawn(&jamb, program);
     }
-    let result = events.run(None, &mut jamb, Jamb::finish_events);
-    session::stop(&jamb);
-    result.context("The event loop ended")
+    events.run(None, &mut jamb, Jamb::finish_events).context("The event loop ended")
 }
 
 /// The names of the two Wayland sockets.

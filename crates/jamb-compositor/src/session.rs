@@ -25,7 +25,8 @@ pub fn environment(sockets: &Sockets, control: &Path) -> Vec<(&'static str, Stri
 pub fn start(jamb: &Jamb, kind: &Kind) {
     if *kind == Kind::Session {
         let mut update = Command::new("dbus-update-activation-environment");
-        update.arg("--systemd").args(pairs(jamb));
+        // PATH comes from the login shell of the user.
+        update.arg("--systemd").args(pairs(jamb)).arg("PATH");
         let mut target = Command::new("systemctl");
         target.args(["--user", "start", "jamb.target"]);
         thread::spawn(move || {
@@ -46,15 +47,6 @@ pub fn start(jamb: &Jamb, kind: &Kind) {
             command.env("WAYLAND_DISPLAY", path);
         }
         run(command);
-    }
-}
-
-/// Stops the components at the end of a session.
-pub fn stop(jamb: &Jamb) {
-    if jamb.backend.is_session() {
-        let mut command = Command::new("systemctl");
-        command.args(["--user", "stop", "jamb.target"]);
-        report(&command.status(), &command);
     }
 }
 

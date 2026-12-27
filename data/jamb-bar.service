@@ -1,0 +1,15 @@
+[Unit]
+Description=Bar of Jamb
+PartOf=jamb.target
+After=graphical-session-pre.target
+# The bar runs only in a session of Jamb.
+ConditionEnvironment=JAMB_COMPONENTS_DISPLAY
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+# The components have a Wayland socket of their own.
+ExecStart=/usr/bin/env WAYLAND_DISPLAY=${JAMB_COMPONENTS_DISPLAY} /usr/libexec/jamb-bar
+Restart=on-failure
+RestartSec=200ms
+Slice=session.slice
