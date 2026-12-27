@@ -9,7 +9,7 @@ use std::{env, fs, mem};
 use anyhow::{Context, Result};
 use jamb_control::BAR_HEIGHT;
 use jamb_desk::{Desk, Rect, WindowId};
-use smithay::desktop::{PopupManager, Space, Window};
+use smithay::desktop::{PopupGrab, PopupManager, Space, Window};
 use smithay::input::keyboard::{KeyboardHandle, Keycode, XkbConfig};
 use smithay::input::pointer::{CursorImageStatus, PointerHandle};
 use smithay::input::{Seat, SeatState};
@@ -39,6 +39,7 @@ use smithay::wayland::xdg_activation::XdgActivationState;
 use crate::backend::{Backend, Kind};
 use crate::control::Control;
 use crate::cursor::Cursors;
+use crate::launcher::Launcher;
 use crate::render::Line;
 use crate::settings::Settings;
 use crate::{session, shell};
@@ -62,12 +63,17 @@ pub struct Jamb {
     pub desk: Desk,
     pub space: Space<Window>,
     pub popups: PopupManager,
+    /// The grab of the last menu.
+    pub menu: Option<PopupGrab<Self>>,
     /// A menu has closed since the last group of events.
     pub menu_closed: bool,
     pub windows: BTreeMap<WindowId, Opened>,
     /// Windows without a first frame, whose size is still unknown.
     pub unopened: Vec<Window>,
     pub bars: Vec<Window>,
+    pub launcher: Option<Launcher>,
+    /// The number of starts of the launcher.
+    pub launches: u64,
     pub next_id: WindowId,
 
     _seat: Seat<Self>,
@@ -194,10 +200,13 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         desk: Desk::new(BAR_HEIGHT),
         space: Space::default(),
         popups: PopupManager::default(),
+        menu: None,
         menu_closed: false,
         windows: BTreeMap::new(),
         unopened: Vec::new(),
         bars: Vec::new(),
+        launcher: None,
+        launches: 0,
         next_id: 1,
         _seat: seat,
         keyboard,
@@ -211,7 +220,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
     Backend::start(&mut jamb)?;
     session::start(&jamb, kind);
     if !program.is_empty() {
-        session::spawn(&jamb, program);
+        session::spawn(&jamb, session::app_of(program), program);
     }
     events.run(None, &mut jamb, Jamb::finish_events).context("The event loop ended")
 }
@@ -401,13 +410,11 @@ impl Jamb {
         self.clock.now().as_millis()
     }
 
-    /// Moves the keyboard focus to the focused window.
+    /// Moves the keyboard focus to the launcher, or without one to the focused window.
     pub fn focus_keyboard(&mut self) {
-        let surface = self
-            .desk
-            .focused()
-            .and_then(|id| self.windows.get(&id))
-            .and_then(|opened| Some(opened.window.toplevel()?.wl_surface().clone()));
+        let focused = || Some(&self.windows.get(&self.desk.focused()?)?.window);
+        let window = self.launcher.as_ref().and_then(Launcher::window).or_else(focused);
+        let surface = window.and_then(|window| Some(window.toplevel()?.wl_surface().clone()));
         if self.keyboard.current_focus() != surface {
             let keyboard = self.keyboard.clone();
             keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());

@@ -16,6 +16,7 @@ const J: u32 = 36;
 const K: u32 = 37;
 const SHIFT: u32 = 42;
 const N: u32 = 49;
+const SPACE: u32 = 57;
 const UP: u32 = 103;
 const LEFT: u32 = 105;
 const RIGHT: u32 = 106;
@@ -376,4 +377,118 @@ fn the_shortcut_ends_the_session() {
     let mut desktop = Desktop::start(400, 300);
     desktop.press(&[SUPER, SHIFT, ESCAPE]);
     assert!(desktop.ended());
+}
+
+/// Opens an app and then the launcher, whose key is still pressed at that time.
+fn with_launcher() -> (Desktop, App, App) {
+    let mut desktop = Desktop::start(800, 600);
+    let app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.press(&[SUPER, SPACE]);
+    desktop.press(&[A]);
+    let launcher = App::open_launcher(&desktop, GREEN, (640, 120));
+    (desktop, app, launcher)
+}
+
+fn has_key(app: &App, code: u32) -> bool {
+    app.events.iter().any(|event| matches!(event, Event::Key(key, _) if *key == code))
+}
+
+#[test]
+fn the_launcher_takes_the_keys_also_before_it_appears() {
+    let (mut desktop, mut app, mut launcher) = with_launcher();
+    launcher.wait(|event| *event == Event::Key(A, true));
+    launcher.wait(|event| *event == Event::Key(A, false));
+    let shown = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((80, 35, 640, 120));
+    assert_eq!(desktop.picture_with(shown), None);
+    assert_eq!(desktop.wait(|_| true).windows.len(), 1);
+
+    desktop.press(&[SUPER, SPACE]);
+    launcher.wait(|event| *event == Event::Close);
+    assert_eq!(desktop.picture().area_of(GREEN), None);
+    desktop.press(&[J]);
+    app.wait(|event| *event == Event::Key(J, false));
+    assert!(!has_key(&app, A) && !has_key(&launcher, J) && !has_key(&launcher, SPACE));
+}
+
+#[test]
+fn a_click_beside_the_launcher_closes_it() {
+    let (mut desktop, mut app, mut launcher) = with_launcher();
+    launcher.wait(|event| *event == Event::Key(A, false));
+    desktop.pointer(400, 100);
+    desktop.click(BUTTON_LEFT);
+    launcher.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
+    assert!(!launcher.events.contains(&Event::Close));
+
+    desktop.pointer(50, 200);
+    desktop.click(BUTTON_LEFT);
+    launcher.wait(|event| *event == Event::Close);
+    app.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
+    desktop.press(&[J]);
+    app.wait(|event| *event == Event::Key(J, false));
+}
+
+#[test]
+fn the_keyboard_returns_after_the_end_of_the_launcher() {
+    let (mut desktop, mut app, mut launcher) = with_launcher();
+    launcher.wait(|event| *event == Event::Key(A, false));
+    drop(launcher);
+    app.wait(|event| *event == Event::Focus(false));
+    app.wait(|event| *event == Event::Focus(true));
+    desktop.press(&[J]);
+    app.wait(|event| *event == Event::Key(J, false));
+}
+
+#[test]
+fn the_keys_for_a_missing_launcher_reach_no_window() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    app.wait(|event| *event == Event::Focus(true));
+    desktop.press(&[SUPER, SPACE]);
+    desktop.press(&[A]);
+    app.wait(|event| *event == Event::Focus(false));
+    app.wait(|event| *event == Event::Focus(true));
+    desktop.press(&[J]);
+    app.wait(|event| *event == Event::Key(J, false));
+    assert!(!has_key(&app, A));
+}
+
+#[test]
+fn the_launcher_closes_an_open_menu() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = clicked(&mut desktop);
+    app.open_menu(Some(BLUE), 50, 40);
+    desktop.press(&[SUPER, SPACE]);
+    desktop.press(&[A]);
+    let mut launcher = App::open_launcher(&desktop, GREEN, (640, 120));
+    launcher.wait(|event| *event == Event::Key(A, false));
+    assert!(!has_key(&app, A));
+}
+
+#[test]
+fn a_component_runs_actions_and_starts_apps() {
+    use jamb_control::Command;
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    let state = desktop.wait(|state| state.windows.len() == 1);
+    assert_eq!(state.recent, [state.windows[0].id]);
+    let close = state.actions.iter().find(|action| action.action == "close").unwrap();
+    assert_eq!(
+        (close.name.as_str(), &close.keys[..]),
+        ("Close the window", &["Super+Q".into()][..])
+    );
+
+    desktop.send(&Command::Run { action: "dance".into() });
+    desktop.send(&Command::Run { action: "place left".into() });
+    app.wait(|event| *event == Event::Size(386, 556));
+
+    let file = desktop.socket("started by a component");
+    let program = vec!["touch".into(), file.to_str().unwrap().into()];
+    desktop.send(&Command::Start { app: "org.example.Touch".into(), program });
+    let start = std::time::Instant::now();
+    while !file.exists() {
+        assert!(start.elapsed().as_secs() < 20, "The app did not start");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }

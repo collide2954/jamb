@@ -43,6 +43,8 @@ impl Desktop {
             .env("XDG_RUNTIME_DIR", folder.path())
             .env("XDG_CONFIG_HOME", folder.path().join("config"))
             .env("JAMB_BAR", "none")
+            // The tests open the window of the launcher themselves.
+            .env("JAMB_LAUNCHER", "/usr/bin/true")
             .stdin(Stdio::null())
             .spawn()
             .unwrap();

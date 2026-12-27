@@ -45,20 +45,6 @@ pub fn name_width(count: usize, available: f32) -> f32 {
     share.min(WIDEST).floor()
 }
 
-/// Cuts a string at its end until it fits into a width.
-pub fn cut(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
-    if measure(text) <= width {
-        return text.to_owned();
-    }
-    let ends: Vec<usize> = text.char_indices().map(|(index, _)| index).collect();
-    let shortened = |end: usize| format!("{}…", text.get(..end).unwrap_or_default().trim_end());
-    let fitting = ends.partition_point(|end| measure(&shortened(*end)) <= width);
-    fitting
-        .checked_sub(1)
-        .and_then(|last| ends.get(last))
-        .map_or_else(String::new, |end| shortened(*end))
-}
-
 /// Compares the outputs with the bars. Returns the outputs without a bar and the bars without an output.
 pub fn difference<Id: Copy>(state: &State, bars: &BTreeMap<Id, String>) -> (Vec<String>, Vec<Id>) {
     let missing = state.outputs.iter().map(|output| &output.name);
@@ -125,17 +111,6 @@ mod tests {
         for (count, expected) in [(0, WIDEST), (1, WIDEST), (4, WIDEST), (10, 100.0)] {
             assert!((name_width(count, 1000.0) - expected).abs() < f32::EPSILON, "{count}");
         }
-    }
-
-    #[test]
-    fn a_long_name_is_cut_at_its_end() {
-        #[expect(clippy::cast_precision_loss, reason = "The texts are short")]
-        let measure = |text: &str| text.chars().count() as f32 * 10.0;
-        assert_eq!(cut("Straße", 60.0, measure), "Straße");
-        assert_eq!(cut("Straße", 50.0, measure), "Stra…");
-        assert_eq!(cut("a b", 25.0, measure), "a…");
-        assert_eq!(cut("abc", 5.0, measure), "");
-        assert_eq!(cut("", 5.0, measure), "");
     }
 
     #[test]

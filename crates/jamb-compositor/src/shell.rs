@@ -23,6 +23,7 @@ use smithay::wayland::shell::xdg::{
 };
 use smithay::{delegate_xdg_decoration, delegate_xdg_shell};
 
+use crate::launcher;
 use crate::render::Line;
 use crate::state::{Client, Jamb, Opened, Resize};
 
@@ -87,6 +88,7 @@ impl Jamb {
             self.space.map_element(opened.window.clone(), location, false);
         }
         self.arrange_bars();
+        self.place_launcher();
         self.focus_keyboard();
         self.report();
         self.queue_draw();
@@ -137,6 +139,8 @@ impl Jamb {
             scheme: self.settings.scheme,
             outputs: outputs.collect(),
             windows: windows.collect(),
+            recent: self.desk.recent().to_vec(),
+            actions: self.settings.actions(),
         };
         self.control.report(state);
     }
@@ -147,7 +151,21 @@ impl Jamb {
             self.commit_unopened(index);
         } else if let Some(id) = self.id_of(surface) {
             self.commit_window(id);
-        } else if let Some(bar) = self.bars.iter().find(|bar| is_surface_of(bar, surface)) {
+        } else if !self.commit_launcher(surface) {
+            self.commit_bar(surface);
+        }
+    }
+
+    fn commit_bar(&mut self, surface: &WlSurface) {
+        let Some(index) = self.bars.iter().position(|bar| is_surface_of(bar, surface)) else {
+            return;
+        };
+        // The first commit comes after the name of the app, and before the first frame.
+        if self.bars.get(index).is_some_and(|bar| app_id(bar) == launcher::APP_ID) {
+            let window = self.bars.remove(index);
+            self.adopt_launcher(&window);
+            self.commit_launcher(surface);
+        } else if let Some(bar) = self.bars.get(index) {
             bar.on_commit();
             if let Some(toplevel) =
                 bar.toplevel().filter(|toplevel| !toplevel.is_initial_configure_sent())
@@ -260,7 +278,7 @@ impl Jamb {
     }
 }
 
-fn is_surface_of(window: &Window, surface: &WlSurface) -> bool {
+pub fn is_surface_of(window: &Window, surface: &WlSurface) -> bool {
     window.toplevel().is_some_and(|toplevel| toplevel.wl_surface() == surface)
 }
 
@@ -355,6 +373,9 @@ impl XdgShellHandler for Jamb {
             let bar = self.bars.remove(bar);
             self.space.unmap_elem(&bar);
         }
+        if self.launcher.as_ref().is_some_and(|launcher| launcher.owns(surface)) {
+            self.close_launcher();
+        }
         if let Some(id) = self.id_of(surface) {
             self.desk.close(id);
             if let Some(opened) = self.windows.remove(&id) {
@@ -413,6 +434,7 @@ impl XdgShellHandler for Jamb {
         let Ok(mut grab) = self.popups.grab_popup(root, kind, &seat, serial) else {
             return;
         };
+        self.menu = Some(grab.clone());
         let previous = grab.previous_serial().unwrap_or(serial);
         let (keyboard, pointer) = (self.keyboard.clone(), self.pointer.clone());
         let foreign_keyboard =

@@ -17,6 +17,7 @@ iced = { version = "0.14.0", default-features = false, features = ["advanced", "
 jamb-control = { path = "crates/jamb-control" }
 jamb-desk = { path = "crates/jamb-desk" }
 jamb-look = { path = "crates/jamb-look" }
+jamb-widgets = { path = "crates/jamb-widgets" }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 png = "0.18.1"
 proptest = "1.12.0"

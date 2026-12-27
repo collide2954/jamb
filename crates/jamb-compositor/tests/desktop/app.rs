@@ -57,6 +57,9 @@ struct Menu {
 
 const MENU_SIZE: (i32, i32) = (100, 80);
 
+/// The name by which the compositor recognizes the launcher.
+const LAUNCHER: &str = "jamb-launcher";
+
 struct Inner {
     globals: Globals,
     surface: Option<wl_surface::WlSurface>,
@@ -95,6 +98,11 @@ impl App {
         Self::connect(desktop, "jamb-wayland-1/components", title, color, None, (100, 100))
     }
 
+    /// Opens the window of the launcher.
+    pub fn open_launcher(desktop: &Desktop, color: Color, size: (i32, i32)) -> Self {
+        Self::connect(desktop, "jamb-wayland-1/components", LAUNCHER, color, None, size)
+    }
+
     fn connect(
         desktop: &Desktop,
         socket: &str,
@@ -127,7 +135,8 @@ impl App {
         let window = shell.get_xdg_surface(&surface, &handle, Part::Window);
         let toplevel = window.get_toplevel(&handle, ());
         toplevel.set_title(title.into());
-        toplevel.set_app_id(format!("org.example.{title}"));
+        let example = format!("org.example.{title}");
+        toplevel.set_app_id(if title == LAUNCHER { title.into() } else { example });
         surface.commit();
         inner.surface = Some(surface);
         inner.window = Some(window);

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::{env, fmt, fs, io};
 
 use jamb_control::Scheme;
 use jamb_desk::Direction;
@@ -62,7 +62,17 @@ pub enum Action {
     Place(Direction),
     Workspace(u8),
     Send(u8),
+    Open(List),
     LogOut,
+}
+
+/// The lists that the launcher can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum List {
+    /// Windows, apps and actions.
+    All,
+    Windows,
+    Keys,
 }
 
 /// A key with Super. Shift is the only other modifier.
@@ -73,6 +83,9 @@ pub struct Shortcut {
 }
 
 const KEYS: &[(&str, &str)] = &[
+    ("Super+Space", "launcher"),
+    ("Super+Tab", "windows"),
+    ("Super+/", "keys"),
     ("Super+Return", "run ptyxis --new-window"),
     ("Super+Q", "close"),
     ("Super+N", "hide"),
@@ -142,6 +155,28 @@ impl Settings {
         let pressed = Shortcut { shift: modifiers.shift, key };
         self.keys.iter().find(|(shortcut, _)| *shortcut == pressed).map(|(_, action)| action)
     }
+
+    /// The actions with at least one shortcut. The workspaces are at the end, because they are the longest group.
+    pub fn actions(&self) -> Vec<jamb_control::Action> {
+        let mut actions: Vec<jamb_control::Action> = Vec::new();
+        for (shortcut, action) in &self.keys {
+            let (text, keys) = (action.to_string(), shortcut.to_string());
+            match actions.iter_mut().find(|known| known.action == text) {
+                Some(known) => known.keys.push(keys),
+                None => actions.push(jamb_control::Action {
+                    action: text,
+                    name: action.name(),
+                    keys: vec![keys],
+                }),
+            }
+        }
+        actions.sort_by_key(|action| match action.action.split_once(' ') {
+            Some(("workspace", _)) => 1,
+            Some(("send", _)) => 2,
+            _ => 0,
+        });
+        actions
+    }
 }
 
 fn folder() -> PathBuf {
@@ -165,13 +200,57 @@ impl Shortcut {
     fn parse(text: &str) -> Option<Self> {
         let rest = text.strip_prefix("Super+")?;
         let (shift, name) = rest.strip_prefix("Shift+").map_or((false, rest), |name| (true, name));
-        let key = xkb::keysym_from_name(name, xkb::KEYSYM_CASE_INSENSITIVE);
+        let mut letters = name.chars();
+        let key = match (letters.next(), letters.next()) {
+            (Some(letter), None) => Keysym::from_char(letter.to_ascii_lowercase()),
+            _ => xkb::keysym_from_name(name, xkb::KEYSYM_CASE_INSENSITIVE),
+        };
         (key != Keysym::NoSymbol).then_some(Self { shift, key })
     }
 }
 
+/// Writes the shortcut in the words of the interface, as `Super+Shift+Q`.
+impl fmt::Display for Shortcut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.shift { "Super+Shift+" } else { "Super+" })?;
+        match self.key {
+            Keysym::Return => f.write_str("Enter"),
+            Keysym::Escape => f.write_str("Esc"),
+            Keysym::space => f.write_str("Space"),
+            key => match key.key_char().filter(|letter| !letter.is_control()) {
+                Some(letter) => write!(f, "{}", letter.to_uppercase()),
+                None => f.write_str(&xkb::keysym_get_name(key).replace('_', " ")),
+            },
+        }
+    }
+}
+
 impl Action {
-    fn parse(text: &str) -> Option<Self> {
+    /// Returns the name of the action in the interface.
+    fn name(&self) -> String {
+        let name = match self {
+            Self::Run(program) => return format!("Run {}", program.join(" ")),
+            Self::Workspace(number) => return format!("Show workspace {number}"),
+            Self::Send(number) => return format!("Move the window to workspace {number}"),
+            Self::Close => "Close the window",
+            Self::Hide => "Hide the window",
+            Self::Focus(Direction::Left) => "Focus the window at the left",
+            Self::Focus(Direction::Right) => "Focus the window at the right",
+            Self::Focus(Direction::Up) => "Focus the window above",
+            Self::Focus(Direction::Down) => "Focus the window below",
+            Self::Place(Direction::Left) => "Place the window at the left",
+            Self::Place(Direction::Right) => "Place the window at the right",
+            Self::Place(Direction::Up) => "Move the window up or maximize it",
+            Self::Place(Direction::Down) => "Move the window down or restore it",
+            Self::Open(List::All) => "Open the launcher",
+            Self::Open(List::Windows) => "List the windows",
+            Self::Open(List::Keys) => "List the keys",
+            Self::LogOut => "Log out",
+        };
+        name.to_owned()
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
         let words: Vec<&str> = text.split_whitespace().collect();
         let number = |text: &str| text.parse().ok().filter(|number| (1..=9).contains(number));
         Some(match words.as_slice() {
@@ -184,9 +263,37 @@ impl Action {
             ["place", to] => Self::Place(direction(to)?),
             ["workspace", workspace] => Self::Workspace(number(workspace)?),
             ["send", workspace] => Self::Send(number(workspace)?),
+            ["launcher"] => Self::Open(List::All),
+            ["windows"] => Self::Open(List::Windows),
+            ["keys"] => Self::Open(List::Keys),
             ["log", "out"] => Self::LogOut,
             _ => return None,
         })
+    }
+}
+
+/// Writes the action as the settings do.
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let direction = |direction: &Direction| match direction {
+            Direction::Left => "left",
+            Direction::Right => "right",
+            Direction::Up => "up",
+            Direction::Down => "down",
+        };
+        match self {
+            Self::Run(program) => write!(f, "run {}", program.join(" ")),
+            Self::Close => f.write_str("close"),
+            Self::Hide => f.write_str("hide"),
+            Self::Focus(to) => write!(f, "focus {}", direction(to)),
+            Self::Place(to) => write!(f, "place {}", direction(to)),
+            Self::Workspace(number) => write!(f, "workspace {number}"),
+            Self::Send(number) => write!(f, "send {number}"),
+            Self::Open(List::All) => f.write_str("launcher"),
+            Self::Open(List::Windows) => f.write_str("windows"),
+            Self::Open(List::Keys) => f.write_str("keys"),
+            Self::LogOut => f.write_str("log out"),
+        }
     }
 }
 
@@ -243,6 +350,33 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         let action = settings.action(held(false), Keysym::Return);
         assert_eq!(action, Some(&Action::Run(vec!["foot".into()])));
+    }
+
+    #[test]
+    fn each_action_has_a_name_and_its_present_keys() {
+        let (settings, _) =
+            settings("[keys]\n\"Super+Shift+Q\" = \"close\"\n\"Super+N\" = \"keys\"");
+        let actions = settings.actions();
+        let keys = |text: &str| {
+            let action = actions.iter().find(|action| action.action == text);
+            action.map_or_default(|action| action.keys.join(", "))
+        };
+        assert_eq!(keys("close"), "Super+Q, Super+Shift+Q");
+        assert_eq!(keys("keys"), "Super+/, Super+N");
+        assert_eq!(keys("hide"), "");
+        assert_eq!(keys("run ptyxis --new-window"), "Super+Enter");
+        assert_eq!(keys("place left"), "Super+Left");
+        assert_eq!(keys("log out"), "Super+Shift+Esc");
+        assert_eq!(keys("launcher"), "Super+Space");
+        assert_eq!(keys("send 9"), "Super+Shift+9");
+        assert_eq!(actions.last().unwrap().name, "Move the window to workspace 9");
+    }
+
+    #[test]
+    fn the_text_of_an_action_gives_the_same_action() {
+        for (_, action) in settings("").0.keys {
+            assert_eq!(Action::parse(&action.to_string()), Some(action));
+        }
     }
 
     #[test]

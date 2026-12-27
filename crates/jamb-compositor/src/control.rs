@@ -11,6 +11,8 @@ use smithay::input::keyboard::Keycode;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 
+use crate::session;
+use crate::settings::Action;
 use crate::state::Jamb;
 
 /// The longest line that a component can send.
@@ -122,6 +124,14 @@ impl Jamb {
                 self.desk.hide(id);
                 self.arrange();
             }
+            Command::Run { action } => {
+                if let Some(action) = Action::parse(&action) {
+                    self.run(action);
+                } else {
+                    tracing::warn!("A component sent the unknown action `{action}`");
+                }
+            }
+            Command::Start { app, program } => session::spawn(self, &app, &program),
             Command::Key { code, pressed } => {
                 let state = if pressed { KeyState::Pressed } else { KeyState::Released };
                 self.key(Keycode::new(code + 8), state, time);

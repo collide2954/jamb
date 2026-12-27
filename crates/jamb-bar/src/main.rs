@@ -4,21 +4,16 @@ mod clock;
 mod model;
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
-use std::{process, thread};
 
 use anyhow::{Context, Result};
-use iced::advanced::graphics::text::Paragraph;
-use iced::advanced::text::{self as core_text, LineHeight, Paragraph as _, Shaping};
-use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use iced::futures::channel::mpsc::UnboundedReceiver;
+use iced::widget::text::Wrapping;
 use iced::widget::{Space, button, column, container, mouse_area, responsive, row, space, text};
 use iced::window::settings::PlatformSpecific;
-use iced::{
-    Alignment, Background, Border, Element, Fill, Font, Pixels, Settings, Size, Task, Theme, theme,
-    window,
-};
-use jamb_control::{BAR_HEIGHT, Command, Sender, State, States, Window};
-use jamb_look::{Color, Colors, FONT, RADIUS, SPACE, TEXT_SIZE, colors};
+use iced::{Alignment, Background, Border, Element, Fill, Size, Task, Theme, theme, window};
+use jamb_control::{BAR_HEIGHT, Command, Sender, State, Window};
+use jamb_look::{Colors, RADIUS, SPACE, TEXT_SIZE, colors};
+use jamb_widgets::{cut, measure, paint};
 
 /// The height of the bar above its line.
 #[expect(clippy::cast_precision_loss, reason = "The height is a small number")]
@@ -46,41 +41,18 @@ enum Message {
 fn main() -> Result<()> {
     let (sender, states) =
         jamb_control::connect().context("Could not connect to the compositor")?;
-    let boot = Mutex::new(Some((sender, listen(states))));
-    let settings = Settings {
-        id: Some("jamb-bar".into()),
-        default_font: Font::with_name(FONT),
-        default_text_size: Pixels(TEXT_SIZE),
-        ..Settings::default()
-    };
+    let states = jamb_widgets::listen(states, |state| state.map_or(Message::End, Message::State));
+    let connection = jamb_widgets::once((sender, states));
     let start = move || {
-        let connection = boot.lock().ok().and_then(|mut boot| boot.take());
-        let Some((sender, states)) = connection else {
-            // iced starts a program only once.
-            process::exit(1);
-        };
+        let (sender, states) = connection();
         Bar::new(sender, states)
     };
     iced::daemon(start, Bar::update, Bar::view)
-        .settings(settings)
+        .settings(jamb_widgets::settings("jamb-bar"))
         .title(Bar::title)
         .style(Bar::style)
         .run()?;
     Ok(())
-}
-
-/// Reads the states of the compositor in a thread.
-fn listen(states: States) -> UnboundedReceiver<Message> {
-    let (sender, receiver) = unbounded();
-    thread::spawn(move || {
-        for state in states.map_while(Result::ok) {
-            if sender.unbounded_send(Message::State(state)).is_err() {
-                return;
-            }
-        }
-        let _ = sender.unbounded_send(Message::End);
-    });
-    receiver
 }
 
 impl Bar {
@@ -182,8 +154,8 @@ impl Bar {
 /// The name of a window. A click focuses the window, and a middle click hides it.
 fn name(window: &Window, width: f32, colors: Colors) -> Element<'_, Message> {
     let color = if window.hidden { colors.dim_text } else { colors.text };
-    let label = model::cut(model::name(window), width - 2.0 * SPACE, measure);
-    let label = text(label).wrapping(core_text::Wrapping::None).color(paint(color));
+    let label = cut(model::name(window), width - 2.0 * SPACE, |text| measure(text, TEXT_SIZE));
+    let label = text(label).wrapping(Wrapping::None).color(paint(color));
     let label = container(label).padding([0.0, SPACE]).width(width).clip(true);
     let focus = Message::Send(Command::Focus { id: window.id });
     let hide = Message::Send(Command::Hide { id: window.id });
@@ -212,24 +184,4 @@ fn item(
             ..button::Style::default()
         }
     })
-}
-
-fn paint(color: Color) -> iced::Color {
-    iced::Color::from_rgba(color.red, color.green, color.blue, color.opacity)
-}
-
-/// Returns the width of a string in the bar.
-fn measure(content: &str) -> f32 {
-    Paragraph::with_text(core_text::Text {
-        content,
-        bounds: Size::INFINITE,
-        size: Pixels(TEXT_SIZE),
-        line_height: LineHeight::default(),
-        font: Font::with_name(FONT),
-        align_x: core_text::Alignment::Left,
-        align_y: iced::alignment::Vertical::Top,
-        shaping: Shaping::Advanced,
-        wrapping: core_text::Wrapping::None,
-    })
-    .min_width()
 }

@@ -6,6 +6,7 @@ mod cursor;
 mod drag;
 mod handlers;
 mod input;
+mod launcher;
 mod render;
 mod session;
 mod settings;

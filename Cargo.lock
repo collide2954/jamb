@@ -1151,6 +1151,7 @@ dependencies = [
  "iced",
  "jamb-control",
  "jamb-look",
+ "jamb-widgets",
  "jiff",
  "rustix 1.1.7",
 ]
@@ -1195,10 +1196,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "jamb-launcher"
+version = "2026.12.0"
+dependencies = [
+ "anyhow",
+ "iced",
+ "jamb-control",
+ "jamb-look",
+ "jamb-widgets",
+ "proptest",
+ "tempfile",
+]
+
+[[package]]
 name = "jamb-look"
 version = "2026.12.0"
 dependencies = [
  "jamb-control",
+]
+
+[[package]]
+name = "jamb-widgets"
+version = "2026.12.0"
+dependencies = [
+ "iced",
+ "jamb-control",
+ "jamb-look",
 ]
 
 [[package]]

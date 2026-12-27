@@ -57,6 +57,9 @@ impl Jamb {
     }
 
     pub fn key(&mut self, code: Keycode, state: KeyState, time: u32) {
+        if self.keep_key(code, state, time) {
+            return;
+        }
         let keyboard = self.keyboard.clone();
         let serial = SERIAL_COUNTER.next_serial();
         let result = keyboard.input(self, code, state, serial, time, |jamb, modifiers, key| {
@@ -92,10 +95,14 @@ impl Jamb {
         }
     }
 
-    fn run(&mut self, action: Action) {
+    pub fn run(&mut self, action: Action) {
         match action {
             Action::Run(program) => {
-                session::spawn(self, &program);
+                session::spawn(self, session::app_of(&program), &program);
+                return;
+            }
+            Action::Open(list) => {
+                self.open_list(list);
                 return;
             }
             Action::LogOut => {
@@ -174,7 +181,17 @@ impl Jamb {
         }
 
         let at = pointer.current_location();
-        let window = self.space.element_under(at).map(|(window, _)| window.clone());
+        let mut window = self.space.element_under(at).map(|(window, _)| window.clone());
+        if let Some(launcher) = &self.launcher {
+            if window.is_some() && window.as_ref() == launcher.window() {
+                pointer.button(self, &event);
+                pointer.frame(self);
+                return;
+            }
+            // A click beside the launcher closes it.
+            self.close_launcher();
+            window = self.space.element_under(at).map(|(window, _)| window.clone());
+        }
         let id = window.and_then(|window| self.id_of(window.toplevel()?.wl_surface()));
         let edge = if self.surface_at(at).is_none() { self.edge_at(at) } else { None };
         let (x, y) = (round(at.x), round(at.y));

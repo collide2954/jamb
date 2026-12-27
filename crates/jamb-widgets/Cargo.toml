@@ -1,0 +1,17 @@
+[package]
+name = "jamb-widgets"
+description = "The parts in iced that the components of Jamb share"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+iced.workspace = true
+jamb-control.workspace = true
+jamb-look.workspace = true
+
+[lints]
+workspace = true

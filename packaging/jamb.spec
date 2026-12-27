@@ -32,6 +32,7 @@ BuildRequires:  pkgconfig(xkbcommon)
 
 Requires:       jamb-bar = %{version}-%{release}
 Requires:       jamb-compositor = %{version}-%{release}
+Requires:       jamb-launcher = %{version}-%{release}
 Requires:       dbus-tools
 Recommends:     ptyxis
 Recommends:     xdg-desktop-portal-gtk
@@ -58,6 +59,14 @@ Requires:       adwaita-sans-fonts
 The bar at the top of each screen shows the workspaces, the names of the
 windows and the clock.
 
+%package launcher
+Summary:        Launcher of Jamb
+Requires:       adwaita-sans-fonts
+
+%description launcher
+The launcher finds windows, apps and actions of the desktop by their names, and
+shows the keys of each action.
+
 %prep
 %autosetup -a1
 %cargo_prep -v vendor
@@ -72,6 +81,7 @@ cp -p third-party/iced/LICENSE LICENSE.iced
 %install
 install -Dpm 0755 target/rpm/jamb-compositor %{buildroot}%{_bindir}/jamb-compositor
 install -Dpm 0755 target/rpm/jamb-bar %{buildroot}%{_libexecdir}/jamb-bar
+install -Dpm 0755 target/rpm/jamb-launcher %{buildroot}%{_libexecdir}/jamb-launcher
 install -Dpm 0755 data/jamb-session %{buildroot}%{_bindir}/jamb-session
 install -Dpm 0644 data/jamb.desktop -t %{buildroot}%{_datadir}/wayland-sessions
 install -Dpm 0644 data/jamb.target data/jamb-bar.service -t %{buildroot}%{_userunitdir}
@@ -83,6 +93,7 @@ install -Dpm 0644 data/jamb-portals.conf -t %{buildroot}%{_datadir}/xdg-desktop-
 grep -qx 'Exec=%{_bindir}/jamb-session' %{buildroot}%{_datadir}/wayland-sessions/jamb.desktop
 nm --demangle %{buildroot}%{_bindir}/jamb-compositor | grep -q ' jamb_compositor::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-bar | grep -q ' jamb_bar::main$'
+nm --demangle %{buildroot}%{_libexecdir}/jamb-launcher | grep -q ' jamb_launcher::main$'
 
 %files
 %license LICENSE
@@ -104,6 +115,13 @@ nm --demangle %{buildroot}%{_libexecdir}/jamb-bar | grep -q ' jamb_bar::main$'
 %license LICENSE.iced
 %{_libexecdir}/jamb-bar
 %{_userunitdir}/jamb-bar.service
+
+%files launcher
+%license LICENSE
+%license LICENSE.dependencies
+%license cargo-vendor.txt
+%license LICENSE.iced
+%{_libexecdir}/jamb-launcher
 
 %changelog
 * Sun Dec 27 2026 collide2954 <collide2954@users.noreply.github.com> - 2026.12.0-1

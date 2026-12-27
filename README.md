@@ -14,8 +14,10 @@ permits forks.
 | `jamb-desk` | The model of the outputs, workspaces and windows |
 | `jamb-control` | The messages between the compositor and the other programs |
 | `jamb-look` | The colors and sizes that all programs share |
+| `jamb-widgets` | The parts in iced that the components share |
 | `jamb-compositor` | The compositor on Smithay |
 | `jamb-bar` | The bar with the workspaces, the window names and the clock |
+| `jamb-launcher` | The launcher, the window list and the key list |
 
 `third-party/iced` has the changed crates of iced, with a patch and a reason for each change.
 
@@ -34,16 +36,19 @@ podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 
 | Keys | Action |
 |:--|:--|
-| Super+Return | Open a terminal |
+| Super+Space | Open the launcher with the windows, the apps and the actions |
+| Super+Tab | List the windows |
+| Super+/ | List all keys |
+| Super+Enter | Open a terminal |
 | Super+Q | Close the window |
 | Super+N | Hide the window |
 | Super+H, J, K, L | Move the focus |
 | Super+arrow keys | Place the window in a half, a third or a quarter, or maximize it |
 | Super+1 to Super+9 | Show a workspace |
 | Super+Shift+1 to Super+Shift+9 | Move the window to a workspace |
-| Super+Shift+Escape | Log out |
+| Super+Shift+Esc | Log out |
 
-The file `~/.config/jamb/compositor.toml` changes the keys, the scale and the touchpad.
+Each action in the launcher shows its keys. The file `~/.config/jamb/compositor.toml` changes the keys, the scale and the touchpad.
 
 ## License
 

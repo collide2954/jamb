@@ -31,6 +31,9 @@ pub struct State {
     pub outputs: Vec<Output>,
     /// In the order of opening.
     pub windows: Vec<Window>,
+    /// The windows by their last use, the most recent one first.
+    pub recent: Vec<u64>,
+    pub actions: Vec<Action>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +54,16 @@ pub struct Window {
     pub focused: bool,
 }
 
+/// An action of the desktop with its present shortcuts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Action {
+    /// The text of the action in the settings, such as `place left`.
+    pub action: String,
+    pub name: String,
+    /// The shortcuts in the words of the interface, such as `Super+Left`.
+    pub keys: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
@@ -65,6 +78,15 @@ pub enum Command {
     },
     Hide {
         id: u64,
+    },
+    /// Runs an action by its text in the settings.
+    Run {
+        action: String,
+    },
+    /// Starts an app by the name of its desktop file, with its program and the arguments.
+    Start {
+        app: String,
+        program: Vec<String>,
     },
     /// Presses or releases a key by its Linux input code. Only the headless compositor accepts it.
     Key {
@@ -153,6 +175,12 @@ mod tests {
                 app_id: "org.example.App".into(),
                 hidden: false,
                 focused: true,
+            }],
+            recent: vec![7],
+            actions: vec![Action {
+                action: "close".into(),
+                name: "Close the window".into(),
+                keys: vec!["Super+Q".into()],
             }],
         }
     }

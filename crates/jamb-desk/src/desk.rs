@@ -127,6 +127,11 @@ impl Desk {
         self.outputs.iter().find(|output| output.workspace == workspace)
     }
 
+    /// All windows by their last use, the most recent one first.
+    pub fn recent(&self) -> &[WindowId] {
+        &self.recent
+    }
+
     /// The rectangle of a maximized window on the active output.
     pub fn largest(&self) -> Option<Rect> {
         Some(Place::Maximized.rect(self.work_area(self.active_output()?)))
