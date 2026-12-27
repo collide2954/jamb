@@ -1,0 +1,15 @@
+[package]
+name = "jamb-look"
+description = "The colors and sizes that the components of Jamb share"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+jamb-control.workspace = true
+
+[lints]
+workspace = true

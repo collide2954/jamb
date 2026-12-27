@@ -1,0 +1,281 @@
+//! Runs the headless compositor with real Wayland clients.
+#![expect(clippy::unwrap_used, reason = "A test ends at the first unexpected result")]
+
+mod app;
+mod desktop;
+
+use app::{App, Event};
+use desktop::{BLUE, Desktop, GREEN, RED};
+
+const ESCAPE: u32 = 1;
+const DIGIT_1: u32 = 2;
+const DIGIT_2: u32 = 3;
+const Q: u32 = 16;
+const A: u32 = 30;
+const J: u32 = 36;
+const K: u32 = 37;
+const SHIFT: u32 = 42;
+const N: u32 = 49;
+const UP: u32 = 103;
+const LEFT: u32 = 105;
+const DOWN: u32 = 108;
+const SUPER: u32 = 125;
+
+const BUTTON_LEFT: u32 = 0x110;
+const BUTTON_RIGHT: u32 = 0x111;
+
+#[test]
+fn a_window_opens_below_the_bar_with_its_own_size() {
+    let mut desktop = Desktop::start(800, 600);
+    let _app = App::open(&desktop, "Notes", RED, (300, 200));
+    let state = desktop.wait(|state| state.windows.len() == 1);
+    assert_eq!(state.windows[0].title, "Notes");
+    assert_eq!(state.windows[0].app_id, "org.example.Notes");
+    assert!(state.windows[0].focused);
+
+    // The space of 4 pixels is below the bar of 26 pixels.
+    let picture = desktop.picture();
+    assert_eq!(picture.area_of(RED), Some((4, 30, 300, 200)));
+}
+
+#[test]
+fn a_second_window_opens_in_the_free_area() {
+    let mut desktop = Desktop::start(800, 600);
+    let _first = App::open(&desktop, "First", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    let _second = App::open(&desktop, "Second", GREEN, (300, 200));
+    let state = desktop.wait(|state| state.windows.len() == 2);
+    assert!(state.windows[1].focused);
+    let picture = desktop.picture();
+    assert_eq!(picture.area_of(RED), Some((4, 30, 300, 200)));
+    // The area below the first window is larger than the one at its right.
+    assert_eq!(picture.area_of(GREEN), Some((4, 234, 300, 200)));
+}
+
+#[test]
+fn the_arrow_keys_place_the_window() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+
+    desktop.press(&[SUPER, LEFT]);
+    app.wait(|event| matches!(event, Event::Size(394, _)));
+    assert_eq!(
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((4, 30, 394, 566))),
+        None
+    );
+
+    desktop.press(&[SUPER, UP]);
+    desktop.press(&[SUPER, UP]);
+    app.wait(|event| matches!(event, Event::Size(800, 574)));
+    assert_eq!(
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((0, 26, 800, 574))),
+        None
+    );
+
+    desktop.press(&[SUPER, DOWN]);
+    app.wait(|event| matches!(event, Event::Size(300, 200)));
+    assert_eq!(
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((4, 30, 300, 200))),
+        None
+    );
+}
+
+#[test]
+fn a_workspace_shows_only_its_windows() {
+    let mut desktop = Desktop::start(800, 600);
+    let _app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+
+    desktop.press(&[SUPER, DIGIT_2]);
+    desktop.wait(|state| state.outputs[0].workspace == 2 && !state.windows[0].focused);
+    assert_eq!(desktop.picture().area_of(RED), None);
+
+    desktop.press(&[SUPER, DIGIT_1]);
+    desktop.press(&[SUPER, SHIFT, DIGIT_2]);
+    desktop.wait(|state| state.outputs[0].workspace == 1 && state.windows[0].workspace == 2);
+    assert_eq!(desktop.picture().area_of(RED), None);
+}
+
+#[test]
+fn a_hidden_window_comes_back_with_the_focus() {
+    let mut desktop = Desktop::start(800, 600);
+    let _app = App::open(&desktop, "Notes", RED, (300, 200));
+    let id = desktop.wait(|state| state.windows.len() == 1).windows[0].id;
+
+    desktop.press(&[SUPER, N]);
+    desktop.wait(|state| state.windows[0].hidden && !state.windows[0].focused);
+    assert_eq!(desktop.picture().area_of(RED), None);
+
+    desktop.send(&jamb_control::Command::Focus { id });
+    desktop.wait(|state| !state.windows[0].hidden && state.windows[0].focused);
+    assert_eq!(desktop.picture().area_of(RED), Some((4, 30, 300, 200)));
+}
+
+#[test]
+fn keys_reach_the_focused_app_and_shortcuts_do_not() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut upper = App::open(&desktop, "Upper", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    let mut lower = App::open(&desktop, "Lower", GREEN, (300, 200));
+    desktop.wait(|state| state.windows.len() == 2);
+
+    desktop.press(&[SUPER, K]);
+    desktop.wait(|state| state.windows[0].focused);
+    desktop.press(&[A]);
+    upper.wait(|event| *event == Event::Key(A, true));
+    upper.wait(|event| *event == Event::Key(A, false));
+
+    desktop.press(&[SUPER, J]);
+    desktop.wait(|state| state.windows[1].focused);
+    desktop.press(&[A]);
+    lower.wait(|event| *event == Event::Key(A, true));
+    for app in [&upper, &lower] {
+        assert!(!app.events.iter().any(|event| matches!(event, Event::Key(J | K, _))));
+    }
+}
+
+#[test]
+fn a_click_focuses_the_window_below_the_pointer() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut upper = App::open(&desktop, "Upper", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    let _lower = App::open(&desktop, "Lower", GREEN, (300, 200));
+    desktop.wait(|state| state.windows.len() == 2);
+
+    desktop.pointer(100, 100);
+    desktop.click(BUTTON_LEFT);
+    desktop.wait(|state| state.windows[0].focused);
+    upper.wait(|event| *event == Event::Button(BUTTON_LEFT, true));
+}
+
+#[test]
+fn super_and_a_button_move_and_resize() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+
+    desktop.key(SUPER, true);
+    desktop.pointer(100, 100);
+    desktop.button(BUTTON_LEFT, true);
+    desktop.pointer(200, 150);
+    desktop.button(BUTTON_LEFT, false);
+    assert_eq!(
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((104, 80, 300, 200))),
+        None
+    );
+
+    // The pointer is in the upper left quarter, so the lower right corner stays in its place.
+    desktop.pointer(150, 100);
+    desktop.button(BUTTON_RIGHT, true);
+    desktop.pointer(130, 90);
+    desktop.button(BUTTON_RIGHT, false);
+    desktop.key(SUPER, false);
+    app.wait(|event| *event == Event::Size(320, 210));
+    assert_eq!(
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((84, 70, 320, 210))),
+        None
+    );
+    assert!(!app.events.iter().any(|event| matches!(event, Event::Button(..))));
+}
+
+#[test]
+fn the_edge_of_a_window_resizes_it() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.pointer(306, 130);
+    desktop.button(BUTTON_LEFT, true);
+    desktop.pointer(356, 130);
+    desktop.button(BUTTON_LEFT, false);
+    app.wait(|event| *event == Event::Size(350, 200));
+    assert_eq!(
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((4, 30, 350, 200))),
+        None
+    );
+}
+
+#[test]
+fn an_app_that_reads_no_events_does_not_stop_the_desktop() {
+    let mut desktop = Desktop::start(800, 600);
+    let _app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.pointer(306, 130);
+    desktop.button(BUTTON_LEFT, true);
+    for x in 306..400 {
+        desktop.pointer(x, 130);
+    }
+    desktop.button(BUTTON_LEFT, false);
+    desktop.press(&[SUPER, DIGIT_2]);
+    desktop.wait(|state| state.outputs[0].workspace == 2);
+    assert_eq!(desktop.picture().area_of(RED), None);
+}
+
+#[test]
+fn the_window_closes_by_request_and_the_focus_returns() {
+    let mut desktop = Desktop::start(800, 600);
+    let _first = App::open(&desktop, "First", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    let mut second = App::open(&desktop, "Second", GREEN, (300, 200));
+    desktop.wait(|state| state.windows.len() == 2);
+    desktop.press(&[SUPER, Q]);
+    second.wait(|event| *event == Event::Close);
+    drop(second);
+    let state = desktop.wait(|state| state.windows.len() == 1);
+    assert!(state.windows[0].focused);
+    assert_eq!(desktop.picture().area_of(GREEN), None);
+}
+
+#[test]
+fn a_component_window_is_a_bar_over_the_full_width() {
+    let mut desktop = Desktop::start(800, 600);
+    let bar = App::open_component(&desktop, "HEADLESS-1", BLUE);
+    assert_eq!(bar.events, [Event::Size(800, 26)]);
+    assert_eq!(
+        desktop.picture_with(|picture| picture.area_of(BLUE) == Some((0, 0, 800, 26))),
+        None
+    );
+
+    // The bar is not a window of the desktop, and a maximized window does not cover it.
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    let state = desktop.wait(|state| !state.windows.is_empty());
+    assert_eq!(state.windows.len(), 1);
+    desktop.press(&[SUPER, UP]);
+    app.wait(|event| *event == Event::Size(800, 574));
+    let expected = |picture: &desktop::Picture| {
+        picture.area_of(RED) == Some((0, 26, 800, 574))
+            && picture.area_of(BLUE) == Some((0, 0, 800, 26))
+    };
+    assert_eq!(desktop.picture_with(expected), None);
+}
+
+#[test]
+fn the_dark_scheme_changes_the_desktop() {
+    let light = Desktop::start(400, 300).picture().pixel(200, 200);
+    let mut dark = Desktop::start_with(400, 300, "scheme = \"dark\"", "");
+    assert_eq!(dark.wait(|_| true).scheme, jamb_control::Scheme::Dark);
+    assert_eq!((light, dark.picture().pixel(200, 200)), ([0xd3, 0xd3, 0xd6], [0x17, 0x17, 0x19]));
+}
+
+#[test]
+fn a_larger_scale_keeps_the_places() {
+    let mut desktop = Desktop::start_with(1000, 750, "", "scale = 1.25");
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.press(&[SUPER, UP]);
+    app.wait(|event| *event == Event::Size(800, 574));
+    let expected = |picture: &desktop::Picture| {
+        // 26 pixels are 32.5 pixels at this scale.
+        picture
+            .area_of(RED)
+            .is_some_and(|(x, y, w, _)| x == 0 && (32..=33).contains(&y) && w >= 999)
+    };
+    assert_eq!(desktop.picture_with(expected), None);
+}
+
+#[test]
+fn the_shortcut_ends_the_session() {
+    let mut desktop = Desktop::start(400, 300);
+    desktop.press(&[SUPER, SHIFT, ESCAPE]);
+    assert!(desktop.ended());
+}

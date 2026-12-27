@@ -1,6 +1,6 @@
 //! The programs of the session and their environment.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, process, thread};
@@ -35,8 +35,10 @@ pub fn start(jamb: &Jamb, kind: &Kind) {
         });
         return;
     }
-    let beside = env::current_exe().ok().map(|path| path.with_file_name("jamb-bar"));
-    if let Some(bar) = beside.filter(|bar| bar.exists()) {
+    // The tests replace the bar, or run without one.
+    let beside = || Some(env::current_exe().ok()?.with_file_name("jamb-bar"));
+    let bar = env::var_os("JAMB_BAR").map(PathBuf::from).or_else(beside);
+    if let Some(bar) = bar.filter(|bar| bar.exists()) {
         let mut command = Command::new(bar);
         command.envs(jamb.environment.iter().cloned());
         let display = jamb.environment.iter().find(|(name, _)| *name == COMPONENTS);

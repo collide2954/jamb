@@ -98,7 +98,7 @@ impl PointerGrab<Jamb> for Drag {
         };
         jamb.desk.float(self.id, rect);
         jamb.desk.activate_output_at(round(event.location.x), round(event.location.y));
-        jamb.arrange();
+        jamb.arrange_windows();
     }
 
     fn relative_motion(
@@ -214,6 +214,7 @@ impl PointerGrab<Jamb> for Drag {
 
     fn unset(&mut self, jamb: &mut Jamb) {
         jamb.cursor = CursorImageStatus::default_named();
+        jamb.finish_resize(self.id);
         jamb.queue_draw();
     }
 }

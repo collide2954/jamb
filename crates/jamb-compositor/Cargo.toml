@@ -12,6 +12,7 @@ repository.workspace = true
 anyhow.workspace = true
 jamb-control.workspace = true
 jamb-desk.workspace = true
+jamb-look.workspace = true
 png.workspace = true
 serde.workspace = true
 smithay.workspace = true
@@ -20,6 +21,12 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 xcursor.workspace = true
+
+[dev-dependencies]
+rustix.workspace = true
+tempfile.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
 
 [lints]
 workspace = true

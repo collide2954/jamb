@@ -1,8 +1,8 @@
 //! The picture of an output.
 
 use anyhow::Result;
-use jamb_control::Scheme;
 use jamb_desk::{Desk, Place};
+use jamb_look::{Color, Colors, colors};
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::render_elements;
@@ -29,28 +29,6 @@ render_elements! {
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
     Picture=MemoryRenderBufferRenderElement<GlesRenderer>,
     Line=SolidColorRenderElement,
-}
-
-/// The accent color of Adwaita, #3584e4.
-const ACCENT: Color32F = Color32F::new(0.208, 0.518, 0.894, 1.0);
-
-/// The colors behind the windows and around them.
-struct Colors {
-    background: Color32F,
-    line: Color32F,
-}
-
-const fn colors(scheme: Scheme) -> Colors {
-    match scheme {
-        Scheme::Light => Colors {
-            background: Color32F::new(0.820, 0.820, 0.835, 1.0),
-            line: Color32F::new(0.660, 0.660, 0.680, 1.0),
-        },
-        Scheme::Dark => Colors {
-            background: Color32F::new(0.090, 0.090, 0.100, 1.0),
-            line: Color32F::new(0.270, 0.270, 0.290, 1.0),
-        },
-    }
 }
 
 /// The line of one pixel around a window.
@@ -202,15 +180,15 @@ impl Jamb {
                 elements.extend(surfaces.into_iter().map(Element::from));
                 let opened = windows.iter_mut().find(|(_, opened)| opened.window == *window);
                 if let Some((id, opened)) = opened
-                    && let Some(color) = line_color(desk, *id, colors.line)
+                    && let Some(color) = line_color(desk, *id, &colors)
                 {
                     let size = geometry.size.to_f64().to_physical(scale).to_i32_round();
-                    elements.extend(opened.line.elements(Rectangle::new(at, size), color));
+                    elements.extend(opened.line.elements(Rectangle::new(at, size), paint(color)));
                 }
             }
             elements
         };
-        backend.draw(output, &mut elements, colors.background)
+        backend.draw(output, &mut elements, paint(colors.desktop))
     }
 
     pub fn send_frame_callbacks(&self, output: &Output) {
@@ -234,8 +212,12 @@ impl Jamb {
 }
 
 /// A maximized window has no line, because it touches the edges of the screen.
-fn line_color(desk: &Desk, id: u64, inactive: Color32F) -> Option<Color32F> {
+fn line_color(desk: &Desk, id: u64, colors: &Colors) -> Option<Color> {
     let window = desk.window(id)?;
     let maximized = window.place == Some(Place::Maximized);
-    (!maximized).then_some(if desk.focused() == Some(id) { ACCENT } else { inactive })
+    (!maximized).then_some(if desk.focused() == Some(id) { colors.accent } else { colors.line })
+}
+
+fn paint(color: Color) -> Color32F {
+    Color32F::new(color.red, color.green, color.blue, color.opacity)
 }

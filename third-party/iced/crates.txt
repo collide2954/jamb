@@ -1,0 +1,2 @@
+# The changed crates, with their version and the SHA-256 digest of the file on crates.io.
+iced_tiny_skia 0.14.1 c267596d742714b1853cc10c3983a367762816fc4836bd3b79f76ce76787d6f8

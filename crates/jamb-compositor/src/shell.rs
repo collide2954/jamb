@@ -52,6 +52,13 @@ impl Jamb {
 
     /// Applies the desk to the windows, the focus and the bar.
     pub fn arrange(&mut self) {
+        self.arrange_windows();
+        self.refresh_pointer();
+    }
+
+    /// Does the same as [`Self::arrange`], but leaves the pointer alone. A pointer grab holds the lock of the
+    /// pointer, so it can only call this function.
+    pub fn arrange_windows(&mut self) {
         let stack = self.desk.stack();
         let focused = self.desk.focused();
         for (id, opened) in &self.windows {
@@ -82,7 +89,6 @@ impl Jamb {
         self.arrange_bars();
         self.focus_keyboard();
         self.report();
-        self.refresh_pointer();
         self.queue_draw();
     }
 
@@ -182,33 +188,48 @@ impl Jamb {
     }
 
     fn commit_window(&mut self, id: WindowId) {
-        let Some(opened) = self.windows.get_mut(&id) else {
+        let Some(opened) = self.windows.get(&id) else {
             return;
         };
         opened.window.on_commit();
-        let settled = opened.window.toplevel().is_some_and(is_settled);
-        if !settled {
+        let (Some(toplevel), Some(rect)) = (opened.window.toplevel(), self.desk.rect(id)) else {
+            return;
+        };
+        if !is_settled(toplevel) {
             return;
         }
         let size = opened.window.geometry().size;
-        let resizing = opened.resize;
+        if let Some(resize) = opened.resize {
+            // The app can confirm an older size while the drag goes on. The next size follows then.
+            if confirmed_size(toplevel) == Some((rect.w, rect.h))
+                && (rect.w, rect.h) != (size.w, size.h)
+            {
+                let x = if resize.left { rect.right() - size.w } else { rect.x };
+                let y = if resize.top { rect.bottom() - size.h } else { rect.y };
+                self.desk.float(id, Rect::new(x, y, size.w, size.h));
+            }
+            self.arrange();
+            if !self.pointer.is_grabbed() {
+                self.finish_resize(id);
+            }
+        } else if (rect.w, rect.h) != (size.w, size.h) {
+            self.desk.resized(id, (size.w, size.h));
+            self.arrange();
+        }
+    }
+
+    /// Ends a resize if the app has drawn its last size.
+    pub fn finish_resize(&mut self, id: WindowId) {
         let Some(rect) = self.desk.rect(id) else {
             return;
         };
-        if (rect.w, rect.h) == (size.w, size.h) && resizing.is_none() {
-            return;
+        if let Some(opened) = self.windows.get_mut(&id)
+            && let Some(toplevel) = opened.window.toplevel()
+            && is_settled(toplevel)
+            && confirmed_size(toplevel) == Some((rect.w, rect.h))
+        {
+            opened.resize = None;
         }
-        if let Some(resize) = resizing {
-            let x = if resize.left { rect.right() - size.w } else { rect.x };
-            let y = if resize.top { rect.bottom() - size.h } else { rect.y };
-            self.desk.float(id, Rect::new(x, y, size.w, size.h));
-            if !self.pointer.is_grabbed() {
-                opened.resize = None;
-            }
-        } else {
-            self.desk.resized(id, (size.w, size.h));
-        }
-        self.arrange();
     }
 
     fn unconstrain(&self, popup: &PopupSurface) {
@@ -251,6 +272,11 @@ fn is_settled(toplevel: &ToplevelSurface) -> bool {
             data.and_then(|data| data.lock().ok())
                 .is_some_and(|attributes| attributes.pending_configures().is_empty())
         })
+}
+
+/// The last size that the app has confirmed.
+fn confirmed_size(toplevel: &ToplevelSurface) -> Option<(i32, i32)> {
+    toplevel.current_state().size.map(|size| (size.w, size.h))
 }
 
 fn attribute(window: &Window, read: impl Fn(&XdgToplevelSurfaceData) -> Option<String>) -> String {

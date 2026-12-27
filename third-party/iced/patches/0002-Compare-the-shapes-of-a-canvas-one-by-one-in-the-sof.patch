@@ -1,0 +1,267 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The Jamb Authors <jamb@localhost>
+Date: Sun, 27 Dec 2026 12:28:04 -0600
+Subject: [PATCH] Compare the shapes of a canvas one by one in the software
+ renderer
+
+Each group of shapes counted as changed in every frame, a flat line counted as empty, and a changed part could end
+within a pixel, which drew the shapes at its edge twice.
+
+diff --git a/iced_tiny_skia/src/engine.rs b/iced_tiny_skia/src/engine.rs
+index ec07acb..1277665 100644
+--- a/iced_tiny_skia/src/engine.rs
++++ b/iced_tiny_skia/src/engine.rs
+@@ -840,6 +840,18 @@ fn shadow_bounds(quad: &Quad) -> Rectangle {
+     }
+ }
+ 
++/// The bounds of all pixels that touch a rectangle.
++pub fn whole_pixels(bounds: Rectangle) -> Rectangle {
++    let (x, y) = (bounds.x.floor(), bounds.y.floor());
++
++    Rectangle {
++        x,
++        y,
++        width: (bounds.x + bounds.width).ceil() - x,
++        height: (bounds.y + bounds.height).ceil() - y,
++    }
++}
++
+ /// The bounds of a quad and its shadow.
+ pub fn drawn_bounds(quad: &Quad) -> Rectangle {
+     if quad.shadow.color.a > 0.0 {
+diff --git a/iced_tiny_skia/src/layer.rs b/iced_tiny_skia/src/layer.rs
+index f14f7bc..2ee44ef 100644
+--- a/iced_tiny_skia/src/layer.rs
++++ b/iced_tiny_skia/src/layer.rs
+@@ -263,34 +263,53 @@ impl Layer {
+             },
+         );
+ 
+-        let primitives = damage::list(
++        let primitive_bounds = |item: &Item<Primitive>| match item {
++            Item::Live(primitive) => vec![primitive.visible_bounds()],
++            Item::Group(primitives, bounds, transformation) => primitives
++                .iter()
++                .filter_map(|primitive| {
++                    drawn_in(primitive, *bounds, *transformation)
++                })
++                .collect(),
++            Item::Cached(_primitives, bounds, _transformation) => {
++                vec![*bounds]
++            }
++        };
++
++        let primitives = damage::diff(
+             &previous.primitives,
+             &current.primitives,
+-            |item| match item {
+-                Item::Live(primitive) => vec![primitive.visible_bounds()],
+-                Item::Group(primitives, group_bounds, transformation) => {
+-                    primitives
+-                        .as_slice()
+-                        .iter()
+-                        .map(Primitive::visible_bounds)
+-                        .map(|bounds| bounds * *transformation)
+-                        .filter_map(|bounds| bounds.intersection(group_bounds))
+-                        .collect()
+-                }
+-                Item::Cached(_primitives, bounds, _transformation) => {
+-                    vec![*bounds]
+-                }
+-            },
+-            |primitive_a, primitive_b| match (primitive_a, primitive_b) {
++            primitive_bounds,
++            |item_a, item_b| match (item_a, item_b) {
+                 (
+                     Item::Cached(cache_a, bounds_a, transformation_a),
+                     Item::Cached(cache_b, bounds_b, transformation_b),
+-                ) => {
+-                    Arc::ptr_eq(cache_a, cache_b)
+-                        && bounds_a == bounds_b
+-                        && transformation_a == transformation_b
++                ) if Arc::ptr_eq(cache_a, cache_b)
++                    && bounds_a == bounds_b
++                    && transformation_a == transformation_b =>
++                {
++                    vec![]
+                 }
+-                _ => false,
++                // Only the primitives that changed need a new drawing
++                (
++                    Item::Group(group_a, bounds_a, transformation_a),
++                    Item::Group(group_b, bounds_b, transformation_b),
++                ) if bounds_a == bounds_b
++                    && transformation_a == transformation_b =>
++                {
++                    damage::list(
++                        group_a,
++                        group_b,
++                        |primitive| {
++                            drawn_in(primitive, *bounds_a, *transformation_a)
++                                .into_iter()
++                                .collect()
++                        },
++                        Primitive::eq,
++                    )
++                }
++                _ => [primitive_bounds(item_a), primitive_bounds(item_b)]
++                    .concat(),
+             },
+         );
+ 
+@@ -308,6 +327,55 @@ impl Layer {
+     }
+ }
+ 
++/// The bounds of a primitive of a group on the screen, with the pixels at its
++/// edges.
++fn drawn_in(
++    primitive: &Primitive,
++    group_bounds: Rectangle,
++    transformation: Transformation,
++) -> Option<Rectangle> {
++    (primitive.visible_bounds() * transformation)
++        .expand(1.0)
++        .intersection(&group_bounds)
++}
++
++/// The parts of a window that changed between two pictures of it. All that is
++/// in a part is drawn again, so two parts become one when that is not much
++/// larger than the two.
++pub fn changed_parts(
++    previous: &[Layer],
++    current: &[Layer],
++    window: Rectangle,
++) -> Vec<Rectangle> {
++    let changed = damage::diff(
++        previous,
++        current,
++        |layer| vec![layer.bounds],
++        Layer::damage,
++    );
++
++    // The cost of one more part, as an area
++    const PART: f32 = 20_000.0;
++
++    let mut parts: Vec<Rectangle> = Vec::new();
++
++    for region in changed {
++        let Some(mut region) = region.intersection(&window) else {
++            continue;
++        };
++
++        while let Some(near) = parts.iter().position(|part| {
++            part.union(&region).area() <= part.area() + region.area() + PART
++        }) {
++            region = region.union(&parts.swap_remove(near));
++        }
++
++        parts.push(region);
++    }
++
++    parts
++}
++
+ /// The bounds of a text on the screen. Those of a cached text start at its
+ /// position, and the text can be on each side of it.
+ fn drawn_bounds(text: &Text) -> Option<Rectangle> {
+diff --git a/iced_tiny_skia/src/lib.rs b/iced_tiny_skia/src/lib.rs
+index 453fc34..6d4500b 100644
+--- a/iced_tiny_skia/src/lib.rs
++++ b/iced_tiny_skia/src/lib.rs
+@@ -21,7 +21,7 @@ use iced_debug as debug;
+ pub use iced_graphics as graphics;
+ pub use iced_graphics::core;
+ 
+-pub use layer::Layer;
++pub use layer::{Layer, changed_parts};
+ pub use primitive::Primitive;
+ pub use settings::Settings;
+ 
+@@ -77,7 +77,9 @@ impl Renderer {
+         self.layers.flush();
+ 
+         for &damage_bounds in damage {
+-            let damage_bounds = damage_bounds * scale_factor;
++            // A part that ended inside a pixel would draw that pixel again
++            // over its last content
++            let damage_bounds = engine::whole_pixels(damage_bounds * scale_factor);
+ 
+             let path = tiny_skia::PathBuilder::from_rect(
+                 tiny_skia::Rect::from_xywh(
+diff --git a/iced_tiny_skia/src/primitive.rs b/iced_tiny_skia/src/primitive.rs
+index 5de5104..526b820 100644
+--- a/iced_tiny_skia/src/primitive.rs
++++ b/iced_tiny_skia/src/primitive.rs
+@@ -25,9 +25,20 @@ pub enum Primitive {
+ impl Primitive {
+     /// Returns the visible bounds of the [`Primitive`].
+     pub fn visible_bounds(&self) -> Rectangle {
+-        let bounds = match self {
+-            Primitive::Fill { path, .. } => path.bounds(),
+-            Primitive::Stroke { path, .. } => path.bounds(),
++        let (bounds, reach) = match self {
++            Primitive::Fill { path, .. } => (path.bounds(), 0.0),
++            Primitive::Stroke { path, stroke, .. } => {
++                // A corner of a miter join is the farthest from the path
++                let corner = match stroke.line_join {
++                    tiny_skia::LineJoin::Miter
++                    | tiny_skia::LineJoin::MiterClip => {
++                        stroke.miter_limit.max(2.0)
++                    }
++                    _ => 2.0,
++                };
++
++                (path.bounds(), stroke.width / 2.0 * corner)
++            }
+         };
+ 
+         Rectangle {
+@@ -36,5 +47,6 @@ impl Primitive {
+             width: bounds.width(),
+             height: bounds.height(),
+         }
++        .expand(reach)
+     }
+ }
+diff --git a/iced_tiny_skia/src/window/compositor.rs b/iced_tiny_skia/src/window/compositor.rs
+index 404948f..cb5844d 100644
+--- a/iced_tiny_skia/src/window/compositor.rs
++++ b/iced_tiny_skia/src/window/compositor.rs
+@@ -1,8 +1,8 @@
+ use crate::core::{Color, Rectangle, Size};
+ use crate::graphics::compositor::{self, Information};
+-use crate::graphics::damage;
+ use crate::graphics::error::{self, Error};
+ use crate::graphics::{self, Shell, Viewport};
++use crate::layer::changed_parts;
+ use crate::{Layer, Renderer, Settings};
+ 
+ use std::collections::VecDeque;
+@@ -176,11 +176,10 @@ pub fn present(
+     let damage = last_layers
+         .and_then(|last_layers| {
+             (surface.background_color == background_color).then(|| {
+-                damage::diff(
++                changed_parts(
+                     last_layers,
+                     renderer.layers(),
+-                    |layer| vec![layer.bounds],
+-                    Layer::damage,
++                    Rectangle::with_size(viewport.logical_size()),
+                 )
+             })
+         })
+@@ -194,11 +193,6 @@ pub fn present(
+         surface.layer_stack.push_front(renderer.layers().to_vec());
+         surface.background_color = background_color;
+ 
+-        let damage = damage::group(
+-            damage,
+-            Rectangle::with_size(viewport.logical_size()),
+-        );
+-
+         let mut pixels = tiny_skia::PixmapMut::from_bytes(
+             bytemuck::cast_slice_mut(&mut buffer),
+             physical_size.width,

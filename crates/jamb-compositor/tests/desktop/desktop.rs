@@ -1,0 +1,199 @@
+//! A headless compositor with a control connection.
+
+use std::fs::{self, File};
+use std::io::BufReader;
+use std::path::PathBuf;
+use std::process::{Child, Command as Process, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use jamb_control::{Command, Sender, State, connect_to};
+use tempfile::TempDir;
+
+pub type Color = [u8; 3];
+pub const RED: Color = [0xe0, 0x10, 0x20];
+pub const GREEN: Color = [0x10, 0xc0, 0x30];
+pub const BLUE: Color = [0x20, 0x30, 0xd0];
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+pub struct Desktop {
+    process: Child,
+    folder: TempDir,
+    sender: Sender,
+    states: Receiver<State>,
+    state: Option<State>,
+}
+
+impl Desktop {
+    pub fn start(width: u32, height: u32) -> Self {
+        Self::start_with(width, height, "", "")
+    }
+
+    /// Starts the compositor with the content of its two settings files.
+    pub fn start_with(width: u32, height: u32, appearance: &str, compositor: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = folder.path().join("config/jamb");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(settings.join("appearance.toml"), appearance).unwrap();
+        fs::write(settings.join("compositor.toml"), compositor).unwrap();
+        let process = Process::new(env!("CARGO_BIN_EXE_jamb-compositor"))
+            .args(["--headless", &format!("{width}x{height}")])
+            .env("XDG_RUNTIME_DIR", folder.path())
+            .env("XDG_CONFIG_HOME", folder.path().join("config"))
+            .env("JAMB_BAR", "none")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        let control = folder.path().join("jamb-wayland-1/control");
+        let start = Instant::now();
+        let (sender, states) = loop {
+            if let Ok(connection) = connect_to(&control) {
+                break connection;
+            }
+            assert!(start.elapsed() < PATIENCE, "The compositor did not start");
+            thread::sleep(Duration::from_millis(5));
+        };
+        let (forward, received) = channel();
+        thread::spawn(move || {
+            states.map_while(Result::ok).try_for_each(|state| forward.send(state))
+        });
+        let mut desktop = Self { process, folder, sender, states: received, state: None };
+        desktop.wait(|state| !state.outputs.is_empty());
+        desktop
+    }
+
+    pub fn socket(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+
+    /// Waits for a state and returns it.
+    pub fn wait(&mut self, expected: impl Fn(&State) -> bool) -> State {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            if let Some(state) = self.state.as_ref().filter(|state| expected(state)) {
+                return state.clone();
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            match self.states.recv_timeout(left) {
+                Ok(state) => self.state = Some(state),
+                Err(error) => panic!("{error}, and the last state is {:#?}", self.state),
+            }
+        }
+    }
+
+    pub fn send(&mut self, command: &Command) {
+        self.sender.send(command).unwrap();
+    }
+
+    pub fn key(&mut self, code: u32, pressed: bool) {
+        self.send(&Command::Key { code, pressed });
+    }
+
+    /// Presses the keys in this order and releases them.
+    pub fn press(&mut self, codes: &[u32]) {
+        for code in codes {
+            self.key(*code, true);
+        }
+        for code in codes.iter().rev() {
+            self.key(*code, false);
+        }
+    }
+
+    pub fn pointer(&mut self, x: i32, y: i32) {
+        self.send(&Command::Pointer { x: f64::from(x), y: f64::from(y) });
+    }
+
+    pub fn button(&mut self, code: u32, pressed: bool) {
+        self.send(&Command::Button { code, pressed });
+    }
+
+    pub fn click(&mut self, code: u32) {
+        self.button(code, true);
+        self.button(code, false);
+    }
+
+    pub fn picture(&mut self) -> Picture {
+        let path = self.folder.path().join("picture.png");
+        let _ = fs::remove_file(&path);
+        self.send(&Command::Picture { path: path.clone() });
+        let start = Instant::now();
+        while !path.exists() {
+            assert!(start.elapsed() < PATIENCE, "The compositor wrote no picture");
+            thread::sleep(Duration::from_millis(5));
+        }
+        Picture::read(&path)
+    }
+
+    /// Waits for a picture. If it does not come, the result is the last one.
+    pub fn picture_with(&mut self, expected: impl Fn(&Picture) -> bool) -> Option<Picture> {
+        let start = Instant::now();
+        loop {
+            let picture = self.picture();
+            if expected(&picture) {
+                return None;
+            }
+            if start.elapsed() > PATIENCE {
+                return Some(picture);
+            }
+        }
+    }
+
+    /// Waits for the end of the compositor. The result is true if it reports success.
+    pub fn ended(&mut self) -> bool {
+        self.process.wait().unwrap().success()
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+#[derive(PartialEq)]
+pub struct Picture {
+    width: usize,
+    pixels: Vec<u8>,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let areas = [RED, GREEN, BLUE].map(|color| self.area_of(color));
+        write!(f, "a picture with red, green and blue at {areas:?}")
+    }
+}
+
+impl Picture {
+    fn read(path: &std::path::Path) -> Self {
+        let mut reader =
+            png::Decoder::new(BufReader::new(File::open(path).unwrap())).read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        Self { width: info.width as usize, pixels }
+    }
+
+    pub fn pixel(&self, x: usize, y: usize) -> Color {
+        let start = (y * self.width + x) * 4;
+        [self.pixels[start], self.pixels[start + 1], self.pixels[start + 2]]
+    }
+
+    /// Returns the smallest rectangle with all pixels of a color, as x, y, width and height.
+    pub fn area_of(&self, color: Color) -> Option<(usize, usize, usize, usize)> {
+        let found = self
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel[..3] == color);
+        let places: Vec<(usize, usize)> =
+            found.map(|(index, _)| (index % self.width, index / self.width)).collect();
+        let (left, right) =
+            (places.iter().map(|at| at.0).min()?, places.iter().map(|at| at.0).max()?);
+        let (top, bottom) = (places.first()?.1, places.last()?.1);
+        Some((left, top, right - left + 1, bottom - top + 1))
+    }
+}
