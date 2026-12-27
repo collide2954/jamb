@@ -1,0 +1,199 @@
+//! The protocol between the compositor and the other components of Jamb.
+//!
+//! The compositor listens on a Unix socket. It sends its [`State`] after each change, and a component sends a
+//! [`Command`]. Both are JSON objects on one line.
+
+use std::env;
+use std::io::{self, BufRead, BufReader, Lines, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// The environment variable with the path of the control socket.
+pub const SOCKET: &str = "JAMB_SOCKET";
+
+/// The height of the bar in logical pixels.
+pub const BAR_HEIGHT: i32 = 26;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scheme {
+    #[default]
+    Light,
+    Dark,
+}
+
+/// The state of the desktop that the components show.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    pub scheme: Scheme,
+    pub outputs: Vec<Output>,
+    /// In the order of opening.
+    pub windows: Vec<Window>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Output {
+    /// The name of the connector, such as `eDP-1`.
+    pub name: String,
+    pub workspace: u8,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    pub id: u64,
+    pub workspace: u8,
+    pub title: String,
+    pub app_id: String,
+    pub hidden: bool,
+    pub focused: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum Command {
+    /// Shows a workspace on an output.
+    Show {
+        output: String,
+        workspace: u8,
+    },
+    /// Focuses a window and shows it if it is hidden.
+    Focus {
+        id: u64,
+    },
+    Hide {
+        id: u64,
+    },
+    /// Presses or releases a key by its evdev code. Only the headless compositor accepts it.
+    Key {
+        code: u32,
+        pressed: bool,
+    },
+    /// Moves the pointer. Only the headless compositor accepts it.
+    Pointer {
+        x: f64,
+        y: f64,
+    },
+    /// Presses or releases a button by its evdev code. Only the headless compositor accepts it.
+    Button {
+        code: u32,
+        pressed: bool,
+    },
+    /// Writes the next frame as a PNG file. Only the headless compositor accepts it.
+    Picture {
+        path: PathBuf,
+    },
+}
+
+/// Encodes a message as one line.
+pub fn encode(message: &impl Serialize) -> io::Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(message)?;
+    line.push(b'\n');
+    Ok(line)
+}
+
+/// Decodes one line.
+pub fn decode<'a, T: Deserialize<'a>>(line: &'a str) -> io::Result<T> {
+    Ok(serde_json::from_str(line)?)
+}
+
+/// The sending half of a connection to the compositor.
+#[derive(Debug)]
+pub struct Sender(UnixStream);
+
+impl Sender {
+    pub fn send(&mut self, command: &Command) -> io::Result<()> {
+        self.0.write_all(&encode(command)?)
+    }
+}
+
+/// The states of the compositor, which end with the connection.
+#[derive(Debug)]
+pub struct States(Lines<BufReader<UnixStream>>);
+
+impl Iterator for States {
+    type Item = io::Result<State>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        Some(self.0.next()?.and_then(|line| decode(&line)))
+    }
+}
+
+/// Connects to the compositor of this session.
+pub fn connect() -> io::Result<(Sender, States)> {
+    let path = env::var_os(SOCKET)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{SOCKET} is not set")))?;
+    connect_to(Path::new(&path))
+}
+
+/// Connects to the compositor with this control socket.
+pub fn connect_to(path: &Path) -> io::Result<(Sender, States)> {
+    let stream = UnixStream::connect(path)?;
+    Ok((Sender(stream.try_clone()?), States(BufReader::new(stream).lines())))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn state(title: &str) -> State {
+        State {
+            scheme: Scheme::Dark,
+            outputs: vec![Output { name: "eDP-1".into(), workspace: 3, active: true }],
+            windows: vec![Window {
+                id: 7,
+                workspace: 3,
+                title: title.into(),
+                app_id: "org.example.App".into(),
+                hidden: false,
+                focused: true,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_connection_carries_both_directions() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("control");
+        let listener = UnixListener::bind(&path).unwrap();
+        let (mut sender, mut states) = connect_to(&path).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+
+        server.write_all(&encode(&state("one")).unwrap()).unwrap();
+        assert_eq!(states.next().unwrap().unwrap(), state("one"));
+
+        sender.send(&Command::Focus { id: 7 }).unwrap();
+        let mut line = String::new();
+        BufReader::new(server.try_clone().unwrap()).read_line(&mut line).unwrap();
+        assert_eq!(line, "{\"command\":\"focus\",\"id\":7}\n");
+
+        server.shutdown(std::net::Shutdown::Both).unwrap();
+        assert!(states.next().is_none());
+    }
+
+    #[test]
+    fn a_missing_socket_is_an_error() {
+        assert!(connect_to(Path::new("/nonexistent/jamb")).is_err());
+    }
+
+    #[test]
+    fn a_line_without_a_known_command_is_an_error() {
+        assert!(decode::<Command>("{\"command\":\"format_disk\"}").is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn each_title_stays_on_one_line(title in any::<String>()) {
+            let line = encode(&state(&title)).unwrap();
+            prop_assert_eq!(line.iter().filter(|byte| **byte == b'\n').count(), 1);
+            let line = String::from_utf8(line).unwrap();
+            prop_assert_eq!(decode::<State>(&line).unwrap(), state(&title));
+        }
+    }
+}
