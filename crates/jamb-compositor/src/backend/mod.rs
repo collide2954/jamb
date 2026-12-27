@@ -3,6 +3,7 @@
 mod drm;
 mod headless;
 mod nested;
+mod reserve;
 
 use std::path::PathBuf;
 
@@ -88,6 +89,11 @@ impl Backend {
 
     pub fn is_session(&self) -> bool {
         matches!(self, Self::Session(_))
+    }
+
+    /// The compositor is a window of another desktop.
+    pub fn is_window(&self) -> bool {
+        matches!(self, Self::Window(_))
     }
 
     pub fn is_headless(&self) -> bool {

@@ -80,13 +80,15 @@ pub fn lock_screen(jamb: &Jamb) -> Option<Command> {
 
 /// Returns the command for a component of Jamb. The tests replace its program with a variable.
 fn component(jamb: &Jamb, name: &str, variable: &str) -> Option<Command> {
+    let installed = || Path::new(COMPONENT_FOLDER).join(name);
+    // A build from source has all programs in one folder.
     let beside = || Some(env::current_exe().ok()?.with_file_name(name));
     let found = if let Some(replaced) = env::var_os(variable) {
         PathBuf::from(replaced)
     } else if jamb.backend.is_session() {
-        Path::new(COMPONENT_FOLDER).join(name)
+        installed()
     } else {
-        beside()?
+        beside().filter(|path| path.exists()).unwrap_or_else(installed)
     };
     if !found.exists() {
         return None;

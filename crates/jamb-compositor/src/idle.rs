@@ -197,6 +197,10 @@ impl Jamb {
 
     /// Does what is due, and starts the timer for the rest.
     fn plan_idle(&mut self) {
+        if self.backend.is_window() {
+            // The outer desktop does this.
+            return;
+        }
         if let Some(timer) = self.idle.timer.take() {
             self.events.remove(timer);
         }

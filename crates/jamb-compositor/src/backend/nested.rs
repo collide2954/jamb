@@ -8,10 +8,13 @@ use smithay::backend::winit::{self, WinitEvent, WinitEventLoop, WinitGraphicsBac
 use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
 use smithay::utils::{Physical, Size, Transform};
 
+use super::reserve::{self, Keys};
 use super::{Backend, Elements};
 use crate::state::Jamb;
 
 pub struct Nested {
+    /// The keys of the outer desktop, after the first focus. They belong to the window, so this field ends before it.
+    keys: Option<Result<Keys>>,
     window: WinitGraphicsBackend<GlesRenderer>,
     events: Option<WinitEventLoop>,
     damage: OutputDamageTracker,
@@ -41,11 +44,22 @@ impl Nested {
         // OpenGL counts the rows of a window from the bottom.
         output.change_current_state(Some(mode), Some(Transform::Flipped180), None, None);
         let damage = OutputDamageTracker::from_output(&output);
-        Ok(Self { window, events: Some(events), damage, output })
+        // Jamb draws the pointer itself.
+        window.window().set_cursor_visible(false);
+        Ok(Self { keys: None, window, events: Some(events), damage, output })
     }
 
     pub fn renderer(&mut self) -> &mut GlesRenderer {
         self.window.renderer()
+    }
+
+    /// Asks for the keys once. Before the first focus, the outer desktop might not know the window yet.
+    fn reserve_keys(&mut self) {
+        let window = self.window.window();
+        let keys = self.keys.get_or_insert_with(|| reserve::keys(window));
+        if let Err(error) = keys {
+            tracing::warn!("The outer desktop keeps some keys: {error:#}");
+        }
     }
 
     pub fn draw(&mut self, elements: &mut Elements<'_>, clear: Color32F) -> Result<()> {
@@ -82,7 +96,12 @@ pub fn start(jamb: &mut Jamb) -> Result<()> {
             WinitEvent::Input(event) => jamb.handle_input(event),
             WinitEvent::Redraw => jamb.queue_draw(),
             WinitEvent::CloseRequested => jamb.signal.stop(),
-            WinitEvent::Focus(_) => {}
+            WinitEvent::Focus(true) => {
+                if let Backend::Window(nested) = &mut jamb.backend {
+                    nested.reserve_keys();
+                }
+            }
+            WinitEvent::Focus(false) => {}
         });
         inserted.map_err(|error| error.error)?;
     }
