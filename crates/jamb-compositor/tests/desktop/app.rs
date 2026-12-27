@@ -65,6 +65,8 @@ struct Inner {
     /// The serial of the last pressed button.
     serial: u32,
     color: Color,
+    /// The color of a border outside the frame of the window, as the shadow of a GTK app.
+    shadow: Option<Color>,
     size: (i32, i32),
     requested: (i32, i32),
     events: Vec<Event>,
@@ -80,12 +82,17 @@ pub struct App {
 
 impl App {
     pub fn open(desktop: &Desktop, title: &str, color: Color, size: (i32, i32)) -> Self {
-        Self::connect(desktop, "wayland-1", title, color, size)
+        Self::connect(desktop, "wayland-1", title, color, None, size)
+    }
+
+    /// Opens a window that draws a shadow outside its frame.
+    pub fn open_with_shadow(desktop: &Desktop, color: Color, shadow: Color) -> Self {
+        Self::connect(desktop, "wayland-1", "Shadow", color, Some(shadow), (300, 200))
     }
 
     /// Opens a window through the socket for the components of Jamb.
     pub fn open_component(desktop: &Desktop, title: &str, color: Color) -> Self {
-        Self::connect(desktop, "jamb-wayland-1/components", title, color, (100, 100))
+        Self::connect(desktop, "jamb-wayland-1/components", title, color, None, (100, 100))
     }
 
     fn connect(
@@ -93,6 +100,7 @@ impl App {
         socket: &str,
         title: &str,
         color: Color,
+        shadow: Option<Color>,
         size: (i32, i32),
     ) -> Self {
         let stream = UnixStream::connect(desktop.socket(socket)).unwrap();
@@ -107,6 +115,7 @@ impl App {
             menu: None,
             serial: 0,
             color,
+            shadow,
             size,
             requested: (0, 0),
             events: Vec::new(),
@@ -191,10 +200,13 @@ impl Inner {
         &self,
         surface: &wl_surface::WlSurface,
         (width, height): (i32, i32),
-        [red, green, blue]: Color,
+        color_at: impl Fn(i32, i32) -> Color,
         handle: &QueueHandle<Self>,
     ) {
-        let pixels = [blue, green, red, 0xff].repeat(usize::try_from(width * height).unwrap());
+        let pixels: Vec<u8> = (0..width * height)
+            .map(|index| color_at(index % width, index / width))
+            .flat_map(|[red, green, blue]| [blue, green, red, 0xff])
+            .collect();
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(&pixels).unwrap();
         let length = i32::try_from(pixels.len()).unwrap();
@@ -282,7 +294,7 @@ impl Dispatch<xdg_surface::XdgSurface, Part> for Inner {
             surface.ack_configure(serial);
             if *part == Part::Menu {
                 if let Some(Menu { surface, color: Some(color), .. }) = &inner.menu {
-                    inner.draw(surface, MENU_SIZE, *color, handle);
+                    inner.draw(surface, MENU_SIZE, |_, _| *color, handle);
                 }
                 inner.events.push(Event::Menu);
                 return;
@@ -290,7 +302,16 @@ impl Dispatch<xdg_surface::XdgSurface, Part> for Inner {
             if inner.requested != (0, 0) {
                 inner.size = inner.requested;
             }
-            inner.draw(inner.surface.as_ref().unwrap(), inner.size, inner.color, handle);
+            let (width, height) = inner.size;
+            let border = if inner.shadow.is_some() { 20 } else { 0 };
+            surface.set_window_geometry(border, border, width, height);
+            let color_at = |x: i32, y: i32| {
+                let inside =
+                    (border..border + width).contains(&x) && (border..border + height).contains(&y);
+                inner.shadow.filter(|_| !inside).unwrap_or(inner.color)
+            };
+            let size = (width + 2 * border, height + 2 * border);
+            inner.draw(inner.surface.as_ref().unwrap(), size, color_at, handle);
             inner.events.push(Event::Size(inner.size.0, inner.size.1));
         }
     }

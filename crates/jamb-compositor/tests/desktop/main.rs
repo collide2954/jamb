@@ -222,12 +222,25 @@ fn clicked(desktop: &mut Desktop) -> App {
 }
 
 #[test]
+fn the_shadow_of_an_app_does_not_cover_the_line() {
+    let mut desktop = Desktop::start(800, 600);
+    let _app = App::open_with_shadow(&desktop, RED, BLUE);
+    desktop.wait(|state| state.windows.len() == 1);
+    let picture = desktop.picture();
+    assert_eq!(picture.area_of(RED), Some((8, 34, 300, 200)));
+    assert_eq!(picture.area_of(BLUE), None);
+    let accent = [0x35, 0x84, 0xe4];
+    assert_eq!(picture.area_of(accent), Some((7, 33, 302, 202)));
+}
+
+#[test]
 fn a_menu_takes_the_keyboard_and_returns_it() {
     let mut desktop = Desktop::start(800, 600);
     let mut app = clicked(&mut desktop);
-    app.open_menu(Some(GREEN), 50, 40);
+    // The menu extends beyond the right side of the window.
+    app.open_menu(Some(GREEN), 250, 40);
     assert_eq!(app.events.iter().filter_map(focus).next_back(), Some(false));
-    let expected = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((59, 75, 100, 80));
+    let expected = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((259, 75, 100, 80));
     assert_eq!(desktop.picture_with(expected), None);
 
     // The focus returns at once, and not with the next key.

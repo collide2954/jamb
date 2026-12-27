@@ -10,10 +10,12 @@ use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
-use smithay::backend::renderer::element::{AsRenderElements, Id, Kind};
+use smithay::backend::renderer::element::utils::CropRenderElement;
+use smithay::backend::renderer::element::{Id, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::utils::send_frames_surface_tree;
+use smithay::desktop::{PopupManager, Window};
 use smithay::input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
@@ -27,6 +29,7 @@ use crate::state::Jamb;
 render_elements! {
     pub Element<=GlesRenderer>;
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+    Window=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Picture=MemoryRenderBufferRenderElement<GlesRenderer>,
     Line=SolidColorRenderElement,
 }
@@ -146,6 +149,47 @@ fn named(
     .map(Into::into)
 }
 
+/// The menus of a window, which can extend beyond its frame.
+fn menus(
+    window: &Window,
+    renderer: &mut GlesRenderer,
+    at: Point<i32, Physical>,
+    scale: f64,
+) -> Vec<Element> {
+    let Some(toplevel) = window.toplevel() else {
+        return Vec::new();
+    };
+    PopupManager::popups_for_surface(toplevel.wl_surface())
+        .flat_map(|(menu, offset)| {
+            let offset = (offset - menu.geometry().loc).to_f64().to_physical(scale);
+            let at = at + offset.to_i32_round();
+            let kind = Kind::Unspecified;
+            render_elements_from_surface_tree(renderer, menu.wl_surface(), at, scale, 1.0, kind)
+        })
+        .collect()
+}
+
+/// The surfaces of a window inside its frame. Many apps draw a shadow of their own outside it.
+fn content(
+    window: &Window,
+    renderer: &mut GlesRenderer,
+    frame: Rectangle<i32, Physical>,
+    scale: f64,
+) -> Vec<Element> {
+    let Some(toplevel) = window.toplevel() else {
+        return Vec::new();
+    };
+    let offset = window.geometry().loc.to_f64().to_physical(scale).to_i32_round();
+    let (surface, at) = (toplevel.wl_surface(), frame.loc - offset);
+    let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+        render_elements_from_surface_tree(renderer, surface, at, scale, 1.0, Kind::Unspecified);
+    surfaces
+        .into_iter()
+        .filter_map(|surface| CropRenderElement::from_element(surface, scale, frame))
+        .map(Element::from)
+        .collect()
+}
+
 impl Jamb {
     /// Draws an output. The result is true if the backend reports when the frame is on the screen.
     pub fn render(&mut self, output: &Output) -> Result<bool> {
@@ -169,22 +213,17 @@ impl Jamb {
                 let Some(location) = space.element_location(window) else {
                     continue;
                 };
-                let geometry = window.geometry();
                 let at = (location - area.loc).to_f64().to_physical(scale).to_i32_round::<i32>();
-                let origin = (location - geometry.loc - area.loc).to_f64().to_physical(scale);
-                let surfaces = AsRenderElements::<GlesRenderer>::render_elements::<
-                    WaylandSurfaceRenderElement<GlesRenderer>,
-                >(
-                    window, renderer, origin.to_i32_round(), Scale::from(scale), 1.0
-                );
-                elements.extend(surfaces.into_iter().map(Element::from));
+                let size = window.geometry().size.to_f64().to_physical(scale).to_i32_round();
+                let frame = Rectangle::new(at, size);
+                elements.extend(menus(window, renderer, at, scale));
                 let opened = windows.iter_mut().find(|(_, opened)| opened.window == *window);
                 if let Some((id, opened)) = opened
                     && let Some(color) = line_color(desk, *id, &colors)
                 {
-                    let size = geometry.size.to_f64().to_physical(scale).to_i32_round();
-                    elements.extend(opened.line.elements(Rectangle::new(at, size), paint(color)));
+                    elements.extend(opened.line.elements(frame, paint(color)));
                 }
+                elements.extend(content(window, renderer, frame, scale));
             }
             elements
         };
