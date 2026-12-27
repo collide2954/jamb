@@ -101,6 +101,12 @@ impl Desk {
         }
     }
 
+    pub fn activate_output(&mut self, name: &str) {
+        if let Some(index) = self.outputs.iter().position(|output| output.name == name) {
+            self.active = index;
+        }
+    }
+
     /// Shows a workspace on the active output. Two outputs swap if the other one shows it.
     pub fn show(&mut self, workspace: u8) {
         if !(1..=WORKSPACES).contains(&workspace) {

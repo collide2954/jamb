@@ -1,0 +1,403 @@
+//! The state of the compositor and its event loop.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use std::{env, fs, mem};
+
+use anyhow::{Context, Result};
+use jamb_control::BAR_HEIGHT;
+use jamb_desk::{Desk, Rect, WindowId};
+use smithay::desktop::{PopupManager, Space, Window};
+use smithay::input::keyboard::{KeyboardHandle, Keycode, XkbConfig};
+use smithay::input::pointer::{CursorImageStatus, PointerHandle};
+use smithay::input::{Seat, SeatState};
+use smithay::output::Output;
+use smithay::reexports::calloop::generic::Generic;
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction};
+use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::{Display, DisplayHandle};
+use smithay::utils::{Clock, Logical, Monotonic, Point, SERIAL_COUNTER};
+use smithay::wayland::compositor::{CompositorClientState, CompositorState};
+use smithay::wayland::cursor_shape::CursorShapeManagerState;
+use smithay::wayland::dmabuf::DmabufState;
+use smithay::wayland::fractional_scale::FractionalScaleManagerState;
+use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::primary_selection::PrimarySelectionState;
+use smithay::wayland::shell::xdg::XdgShellState;
+use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
+use smithay::wayland::shm::ShmState;
+use smithay::wayland::single_pixel_buffer::SinglePixelBufferState;
+use smithay::wayland::socket::ListeningSocketSource;
+use smithay::wayland::viewporter::ViewporterState;
+use smithay::wayland::xdg_activation::XdgActivationState;
+
+use crate::backend::{Backend, Kind};
+use crate::control::Control;
+use crate::cursor::Cursors;
+use crate::render::Line;
+use crate::settings::Settings;
+use crate::{session, shell};
+
+/// The delay and the rate of the key repetition.
+const REPEAT: (i32, i32) = (500, 33);
+
+#[derive(Debug)]
+pub struct Jamb {
+    pub display: DisplayHandle,
+    pub events: LoopHandle<'static, Self>,
+    pub signal: LoopSignal,
+    pub clock: Clock<Monotonic>,
+    pub settings: Settings,
+    pub backend: Backend,
+    pub control: Control,
+    pub protocols: Protocols,
+    /// The variables for the programs that the compositor starts.
+    pub environment: Vec<(&'static str, String)>,
+
+    pub desk: Desk,
+    pub space: Space<Window>,
+    pub popups: PopupManager,
+    pub windows: BTreeMap<WindowId, Opened>,
+    /// Windows without a first frame, whose size is still unknown.
+    pub unopened: Vec<Window>,
+    pub bars: Vec<Window>,
+    pub next_id: WindowId,
+
+    _seat: Seat<Self>,
+    pub keyboard: KeyboardHandle<Self>,
+    pub pointer: PointerHandle<Self>,
+    /// Keys whose press ran an action. Their release does not reach the app either.
+    pub held: Vec<Keycode>,
+    pub cursor: CursorImageStatus,
+    pub cursors: Cursors,
+    pub drag_icon: Option<WlSurface>,
+
+    frames: Vec<(Output, Frame)>,
+}
+
+/// A window with a size.
+#[derive(Debug)]
+pub struct Opened {
+    pub window: Window,
+    pub line: Line,
+    /// The size and the edges of a resize that the app has not finished.
+    pub resize: Option<Resize>,
+}
+
+/// The edges that move during a resize.
+#[expect(clippy::struct_excessive_bools, reason = "Each edge is either moved or not")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Resize {
+    pub left: bool,
+    pub right: bool,
+    pub top: bool,
+    pub bottom: bool,
+}
+
+#[derive(Debug)]
+pub struct Protocols {
+    pub compositor: CompositorState,
+    pub shell: XdgShellState,
+    pub shm: ShmState,
+    pub dmabuf: DmabufState,
+    pub seat: SeatState<Jamb>,
+    pub data_device: DataDeviceState,
+    pub primary_selection: PrimarySelectionState,
+    pub activation: XdgActivationState,
+    _decoration: XdgDecorationState,
+    _output: OutputManagerState,
+    _viewporter: ViewporterState,
+    _fractional_scale: FractionalScaleManagerState,
+    _cursor_shape: CursorShapeManagerState,
+    _single_pixel: SinglePixelBufferState,
+}
+
+impl Protocols {
+    fn new(display: &DisplayHandle) -> Self {
+        Self {
+            compositor: CompositorState::new_v6::<Jamb>(display),
+            shell: XdgShellState::new::<Jamb>(display),
+            shm: ShmState::new::<Jamb>(display, Vec::new()),
+            dmabuf: DmabufState::new(),
+            seat: SeatState::new(),
+            data_device: DataDeviceState::new::<Jamb>(display),
+            primary_selection: PrimarySelectionState::new::<Jamb>(display),
+            activation: XdgActivationState::new::<Jamb>(display),
+            _decoration: XdgDecorationState::new::<Jamb>(display),
+            _output: OutputManagerState::new_with_xdg_output::<Jamb>(display),
+            _viewporter: ViewporterState::new::<Jamb>(display),
+            _fractional_scale: FractionalScaleManagerState::new::<Jamb>(display),
+            _cursor_shape: CursorShapeManagerState::new::<Jamb>(display),
+            _single_pixel: SinglePixelBufferState::new::<Jamb>(display),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Client {
+    pub compositor: CompositorClientState,
+    /// The client connected through the socket for the components of Jamb.
+    pub component: bool,
+}
+
+impl ClientData for Client {
+    fn initialized(&self, _client: ClientId) {}
+    fn disconnected(&self, _client: ClientId, _reason: DisconnectReason) {}
+}
+
+/// The progress of the next frame of an output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
+    Idle,
+    Queued,
+    /// A frame is on its way to the screen. Another one follows if `again` is true.
+    Waiting {
+        again: bool,
+    },
+}
+
+/// Runs the compositor until the user logs out.
+pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
+    let mut events: EventLoop<'static, Jamb> = EventLoop::try_new()?;
+    let display: Display<Jamb> = Display::new()?;
+    let handle = display.handle();
+    let (folder, sockets) = listen(&events.handle())?;
+    dispatch_clients(&events.handle(), display)?;
+
+    let settings = Settings::load();
+    let mut protocols = Protocols::new(&handle);
+    let mut seat = protocols.seat.new_wl_seat(&handle, "seat0");
+    let keyboard = seat
+        .add_keyboard(XkbConfig::default(), REPEAT.0, REPEAT.1)
+        .context("The keyboard layout is not valid")?;
+    let pointer = seat.add_pointer();
+    let control = Control::listen(&events.handle(), &folder.0.join("control"))?;
+    let environment = session::environment(&sockets, control.path());
+
+    let mut jamb = Jamb {
+        display: handle,
+        events: events.handle(),
+        signal: events.get_signal(),
+        clock: Clock::new(),
+        settings,
+        backend: Backend::new(kind)?,
+        control,
+        protocols,
+        environment,
+        desk: Desk::new(BAR_HEIGHT),
+        space: Space::default(),
+        popups: PopupManager::default(),
+        windows: BTreeMap::new(),
+        unopened: Vec::new(),
+        bars: Vec::new(),
+        next_id: 1,
+        _seat: seat,
+        keyboard,
+        pointer,
+        held: Vec::new(),
+        cursor: CursorImageStatus::default_named(),
+        cursors: Cursors::load(),
+        drag_icon: None,
+        frames: Vec::new(),
+    };
+    Backend::start(&mut jamb)?;
+    session::start(&jamb, kind);
+    if !program.is_empty() {
+        session::spawn(&jamb, program);
+    }
+    let result = events.run(None, &mut jamb, Jamb::finish_events);
+    session::stop(&jamb);
+    result.context("The event loop ended")
+}
+
+/// The names of the two Wayland sockets.
+#[derive(Debug)]
+pub struct Sockets {
+    pub apps: String,
+    /// The absolute path of the socket for the components of Jamb.
+    pub components: String,
+}
+
+/// A folder that exists as long as the compositor runs.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn listen(events: &LoopHandle<'static, Jamb>) -> Result<(Folder, Sockets)> {
+    let runtime = env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
+    let apps = ListeningSocketSource::new_auto().context("Could not create a Wayland socket")?;
+    let name = apps.socket_name().to_string_lossy().into_owned();
+    let folder = format!("jamb-{name}");
+    let path = PathBuf::from(&runtime).join(&folder);
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir(&path).with_context(|| format!("Could not create {}", path.display()))?;
+    let components = ListeningSocketSource::with_name(&format!("{folder}/components"))
+        .context("Could not create the socket for the components")?;
+    let sockets =
+        Sockets { apps: name, components: path.join("components").to_string_lossy().into_owned() };
+    for (socket, component) in [(apps, false), (components, true)] {
+        let accepted = events.insert_source(socket, move |stream, (), jamb| {
+            let client = Client { component, ..Client::default() };
+            if let Err(error) = jamb.display.insert_client(stream, Arc::new(client)) {
+                tracing::warn!("Could not accept a client: {error}");
+            }
+        });
+        accepted.map_err(|error| error.error)?;
+    }
+    Ok((Folder(path), sockets))
+}
+
+fn dispatch_clients(events: &LoopHandle<'static, Jamb>, display: Display<Jamb>) -> Result<()> {
+    let source = Generic::new(display, Interest::READ, Mode::Level);
+    let inserted = events.insert_source(source, |_, display, jamb| {
+        #[expect(
+            unsafe_code,
+            reason = "The display stays in this source and is never dropped here"
+        )]
+        unsafe { display.get_mut() }.dispatch_clients(jamb)?;
+        Ok(PostAction::Continue)
+    });
+    inserted.map_err(|error| error.error)?;
+    Ok(())
+}
+
+impl Jamb {
+    /// Runs after each group of events.
+    fn finish_events(&mut self) {
+        self.space.refresh();
+        self.popups.cleanup();
+        let queued: Vec<Output> = self
+            .frames
+            .iter()
+            .filter(|(_, frame)| *frame == Frame::Queued)
+            .map(|(output, _)| output.clone())
+            .collect();
+        for output in queued {
+            self.draw(&output);
+        }
+        if let Err(error) = self.display.flush_clients() {
+            tracing::warn!("Could not send events to the clients: {error}");
+        }
+    }
+
+    /// Adds an output at the right of the others.
+    pub fn connect_output(&mut self, output: &Output) {
+        let scale = smithay::output::Scale::Fractional(self.settings.scale);
+        output.change_current_state(None, None, Some(scale), None);
+        let right = self.desk.outputs().iter().map(|output| output.rect.right()).max().unwrap_or(0);
+        output.change_current_state(None, None, None, Some((right, 0).into()));
+        output.create_global::<Self>(&self.display);
+        self.space.map_output(output, (right, 0));
+        self.frames.push((output.clone(), Frame::Idle));
+        self.output_changed(output);
+    }
+
+    /// Reads the new mode of an output.
+    pub fn output_changed(&mut self, output: &Output) {
+        if let Some(area) = self.space.output_geometry(output) {
+            let rect = Rect::new(area.loc.x, area.loc.y, area.size.w, area.size.h);
+            self.desk.connect(&output.name(), rect);
+        }
+        self.arrange();
+    }
+
+    pub fn disconnect_output(&mut self, output: &Output) {
+        self.frames.retain(|(other, _)| other != output);
+        self.space.unmap_output(output);
+        self.desk.disconnect(&output.name());
+        self.bars.retain(|bar| {
+            let shown = shell::title(bar) != output.name();
+            if !shown {
+                self.space.unmap_elem(bar);
+            }
+            shown
+        });
+        self.arrange();
+        self.move_pointer(self.pointer.current_location());
+    }
+
+    pub fn queue_draw(&mut self) {
+        for (_, frame) in &mut self.frames {
+            *frame = match *frame {
+                Frame::Idle | Frame::Queued => Frame::Queued,
+                Frame::Waiting { .. } => Frame::Waiting { again: true },
+            };
+        }
+    }
+
+    /// Draws every output again, also one with a frame that never reached the screen.
+    pub fn restart_drawing(&mut self) {
+        for (_, frame) in &mut self.frames {
+            *frame = Frame::Queued;
+        }
+    }
+
+    fn set_frame(&mut self, output: &Output, next: Frame) -> Option<Frame> {
+        let (_, frame) = self.frames.iter_mut().find(|(other, _)| other == output)?;
+        Some(mem::replace(frame, next))
+    }
+
+    /// Continues after a frame has reached the screen.
+    pub fn frame_shown(&mut self, output: &Output) {
+        if self.set_frame(output, Frame::Idle) == Some(Frame::Waiting { again: true }) {
+            self.set_frame(output, Frame::Queued);
+        }
+    }
+
+    fn draw(&mut self, output: &Output) {
+        let waits_for_screen = match self.render(output) {
+            Ok(waits) => waits,
+            Err(error) => {
+                tracing::warn!("Could not draw {}: {error:#}", output.name());
+                false
+            }
+        };
+        self.set_frame(output, Frame::Waiting { again: false });
+        self.send_frame_callbacks(output);
+        if !waits_for_screen {
+            let refresh = output.current_mode().map_or(60_000, |mode| mode.refresh.max(1_000));
+            let duration = Duration::from_secs_f64(1_000.0 / f64::from(refresh));
+            let output = output.clone();
+            let timer =
+                self.events.insert_source(Timer::from_duration(duration), move |_, (), jamb| {
+                    jamb.frame_shown(&output);
+                    TimeoutAction::Drop
+                });
+            if let Err(error) = timer {
+                tracing::error!("Could not start a timer: {error}");
+            }
+        }
+    }
+
+    /// Moves the pointer to a position and gives the surface below it the pointer focus.
+    pub fn move_pointer(&mut self, to: Point<f64, Logical>) {
+        let to = self.inside_outputs(to);
+        self.point(to, self.milliseconds());
+    }
+
+    pub fn milliseconds(&self) -> u32 {
+        self.clock.now().as_millis()
+    }
+
+    /// Gives the keyboard focus to the focused window.
+    pub fn focus_keyboard(&mut self) {
+        let surface = self
+            .desk
+            .focused()
+            .and_then(|id| self.windows.get(&id))
+            .and_then(|opened| Some(opened.window.toplevel()?.wl_surface().clone()));
+        if self.keyboard.current_focus() != surface {
+            let keyboard = self.keyboard.clone();
+            keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
+        }
+    }
+}
