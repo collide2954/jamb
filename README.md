@@ -35,6 +35,9 @@ podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 
 `jamb-compositor --window` runs in a window of another desktop, and `packaging/build.sh` makes the RPM packages.
 
+The compositor, the bar and the notifications may use 200 MB together, with ten open windows. `packaging/memory.sh`
+measures the packages, and CI fails above the limit.
+
 ## Try it in a window
 
 Jamb also runs as a window of another desktop. A toolbox is enough for this, so the system itself does not change:

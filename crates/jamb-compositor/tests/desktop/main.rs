@@ -3,6 +3,7 @@
 
 mod app;
 mod desktop;
+mod memory;
 
 use std::thread;
 use std::time::Duration;

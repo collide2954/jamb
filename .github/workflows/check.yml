@@ -30,3 +30,6 @@ jobs:
         with:
           name: packages
           path: packages
+      - run: |
+          sudo podman run --rm --init --volume "$PWD:/source:ro" --volume "$PWD/packages:/packages:ro" \
+            build /source/packaging/memory.sh /packages

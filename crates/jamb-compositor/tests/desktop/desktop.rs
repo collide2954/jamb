@@ -17,7 +17,7 @@ pub const RED: Color = [0xe0, 0x10, 0x20];
 pub const GREEN: Color = [0x10, 0xc0, 0x30];
 pub const BLUE: Color = [0x20, 0x30, 0xd0];
 
-const PATIENCE: Duration = Duration::from_secs(20);
+pub const PATIENCE: Duration = Duration::from_secs(20);
 
 /// The flag `O_NONBLOCK` of Linux.
 const NONBLOCK: i32 = 0o4000;
@@ -37,17 +37,31 @@ impl Desktop {
 
     /// Starts the compositor with the content of its two settings files.
     pub fn start_with(width: u32, height: u32, appearance: &str, compositor: &str) -> Self {
+        let mut process = Process::new(env!("CARGO_BIN_EXE_jamb-compositor"));
+        process.env("JAMB_BAR", "none").env("JAMB_NOTIFICATIONS", "none");
+        Self::run(process, (width, height), appearance, compositor)
+    }
+
+    /// Starts the installed compositor with the installed bar and notifications.
+    pub fn start_installed(width: u32, height: u32, appearance: &str) -> Self {
+        Self::run(Process::new("/usr/bin/jamb-compositor"), (width, height), appearance, "")
+    }
+
+    fn run(
+        mut process: Process,
+        (width, height): (u32, u32),
+        appearance: &str,
+        compositor: &str,
+    ) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let settings = folder.path().join("config/jamb");
         fs::create_dir_all(&settings).unwrap();
         fs::write(settings.join("appearance.toml"), appearance).unwrap();
         fs::write(settings.join("compositor.toml"), compositor).unwrap();
-        let process = Process::new(env!("CARGO_BIN_EXE_jamb-compositor"))
+        let process = process
             .args(["--headless", &format!("{width}x{height}")])
             .env("XDG_RUNTIME_DIR", folder.path())
             .env("XDG_CONFIG_HOME", folder.path().join("config"))
-            .env("JAMB_BAR", "none")
-            .env("JAMB_NOTIFICATIONS", "none")
             // The tests open the window of the launcher themselves.
             .env("JAMB_LAUNCHER", "/usr/bin/true")
             // The program for the lock screen waits for the test, which opens its window.
@@ -76,6 +90,22 @@ impl Desktop {
         let mut desktop = Self { process, folder, sender, states: received, state: None };
         desktop.wait(|state| !state.outputs.is_empty());
         desktop
+    }
+
+    /// Returns the name and the process of the compositor and of each component that it has started, by name.
+    pub fn programs(&self) -> Vec<(String, u32)> {
+        let compositor = self.process.id();
+        let children =
+            fs::read_to_string(format!("/proc/{compositor}/task/{compositor}/children")).unwrap();
+        let children = children.split_whitespace().map(|process| process.parse().unwrap());
+        let named = |process: u32| {
+            let program = fs::read_link(format!("/proc/{process}/exe")).unwrap();
+            (program.file_name().unwrap().to_string_lossy().into_owned(), process)
+        };
+        let mut programs: Vec<(String, u32)> =
+            std::iter::once(compositor).chain(children).map(named).collect();
+        programs.sort();
+        programs
     }
 
     pub fn socket(&self, name: &str) -> PathBuf {

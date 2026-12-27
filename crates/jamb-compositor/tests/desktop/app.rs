@@ -62,6 +62,9 @@ struct Menu {
 
 const MENU_SIZE: (i32, i32) = (100, 80);
 
+/// The start of the name of each file with the content of a window.
+pub const WINDOW_FILE: &str = "jamb-test-window-";
+
 /// The name by which the compositor recognizes the launcher.
 const LAUNCHER: &str = "jamb-launcher";
 
@@ -243,7 +246,7 @@ impl Inner {
             .map(|index| color_at(index % width, index / width))
             .flat_map(|[red, green, blue]| [blue, green, red, 0xff])
             .collect();
-        let mut file = tempfile::tempfile().unwrap();
+        let mut file = tempfile::Builder::new().prefix(WINDOW_FILE).tempfile().unwrap();
         file.write_all(&pixels).unwrap();
         let length = i32::try_from(pixels.len()).unwrap();
         let pool = self.globals.shm.as_ref().unwrap().create_pool(file.as_fd(), length, handle, ());
