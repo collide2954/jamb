@@ -46,6 +46,8 @@ impl Color {
 pub struct Colors {
     /// The area behind the windows, until the user selects a picture.
     pub desktop: Color,
+    /// The layer between the blurred picture and the text of the lock screen.
+    pub veil: Color,
     /// The surface of the bar and of the lists.
     pub surface: Color,
     pub text: Color,
@@ -78,9 +80,15 @@ pub const fn colors(scheme: Scheme) -> Colors {
         Scheme::Light => 0.8,
         Scheme::Dark => 1.0,
     };
+    // The lowest opacity that keeps text readable on each picture.
+    let veil_opacity = match scheme {
+        Scheme::Light => 0.72,
+        Scheme::Dark => 0.6,
+    };
     let (surface, ink) = (Color::new(surface), Color::new(ink));
     Colors {
         desktop: Color::new(desktop),
+        veil: Color::new(desktop).with_opacity(veil_opacity),
         surface,
         text: ink.with_opacity(text_opacity).over(surface),
         dim_text: ink.with_opacity(0.6).over(surface),
@@ -169,6 +177,17 @@ mod tests {
             assert!(contrast(colors.dim_text, colors.surface) >= 4.5, "{scheme:?}");
             for below in [colors.accent_fill, colors.danger_fill] {
                 assert!(contrast(colors.fill_text, below) >= 4.5, "{scheme:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_lock_screen_is_readable_on_each_picture() {
+        for scheme in [Scheme::Light, Scheme::Dark] {
+            let colors = colors(scheme);
+            for picture in [Color::new(0), Color::new(0x00ff_ffff)] {
+                let contrast = contrast(colors.text, colors.veil.over(picture));
+                assert!(contrast >= 4.5, "{scheme:?} {contrast}");
             }
         }
     }

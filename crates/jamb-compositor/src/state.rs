@@ -39,6 +39,7 @@ use smithay::wayland::viewporter::ViewporterState;
 use smithay::wayland::xdg_activation::XdgActivationState;
 
 use crate::backend::{Backend, Kind};
+use crate::background::Background;
 use crate::cards::Card;
 use crate::control::Control;
 use crate::cursor::Cursors;
@@ -85,6 +86,7 @@ pub struct Jamb {
     pub unread: Vec<Unread>,
     pub lock: Option<Lock>,
     pub idle: Idle,
+    pub background: Background,
     /// The identity of the area that covers a locked session.
     pub cover: Id,
     /// The identity of the dark layer over a dimmed screen.
@@ -209,6 +211,8 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
     let mut backend = Backend::new(kind)?;
     let programs = Programs::new(backend.renderer())?;
 
+    let background = Background::new(&events.handle(), settings.picture.clone());
+
     let mut jamb = Jamb {
         display: handle,
         events: events.handle(),
@@ -234,6 +238,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         unread: Vec::new(),
         lock: None,
         idle: Idle::new(),
+        background,
         cover: Id::new(),
         shade: Id::new(),
         locks: 0,
@@ -360,12 +365,14 @@ impl Jamb {
             let rect = Rect::new(area.loc.x, area.loc.y, area.size.w, area.size.h);
             self.desk.connect(&output.name(), rect);
         }
+        self.background.request(output);
         self.arrange();
     }
 
     pub fn disconnect_output(&mut self, output: &Output) {
         self.frames.retain(|(other, _)| other != output);
         self.space.unmap_output(output);
+        self.background.forget(output);
         self.desk.disconnect(&output.name());
         self.bars.retain(|bar| {
             let shown = shell::title(bar) != output.name();

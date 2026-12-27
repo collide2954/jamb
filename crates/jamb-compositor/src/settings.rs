@@ -15,6 +15,8 @@ pub struct Settings {
     pub scheme: Scheme,
     /// Windows, panels and the lock screen move or fade.
     pub motion: bool,
+    /// The background picture.
+    pub picture: Option<PathBuf>,
     pub scale: f64,
     pub touchpad: Touchpad,
     pub idle: Limits,
@@ -27,11 +29,12 @@ pub struct Settings {
 struct Appearance {
     scheme: Scheme,
     motion: bool,
+    picture: Option<PathBuf>,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { scheme: Scheme::default(), motion: true }
+        Self { scheme: Scheme::default(), motion: true, picture: None }
     }
 }
 
@@ -213,6 +216,7 @@ impl Settings {
         Self {
             scheme: appearance.scheme,
             motion: appearance.motion,
+            picture: appearance.picture.as_deref().map(in_home),
             scale,
             touchpad: compositor.touchpad,
             idle: Limits::new(compositor.idle, problems),
@@ -252,9 +256,18 @@ impl Settings {
     }
 }
 
+fn home() -> PathBuf {
+    PathBuf::from(env::var_os("HOME").unwrap_or_default())
+}
+
 fn folder() -> PathBuf {
-    let home = || PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config");
-    env::var_os("XDG_CONFIG_HOME").map_or_else(home, PathBuf::from).join("jamb")
+    let default = || home().join(".config");
+    env::var_os("XDG_CONFIG_HOME").map_or_else(default, PathBuf::from).join("jamb")
+}
+
+/// Replaces `~` at the start of a path, and starts any other relative path at the home folder.
+fn in_home(path: &Path) -> PathBuf {
+    home().join(path.strip_prefix("~").unwrap_or(path))
 }
 
 fn read<T: Default + for<'a> Deserialize<'a>>(path: &Path, problems: &mut Vec<String>) -> T {
@@ -466,5 +479,12 @@ mod tests {
         assert_eq!(problems.len(), 4, "{problems:?}");
         assert!((settings.scale - 1.0).abs() < f64::EPSILON);
         assert!(matches!(settings.action(held(false), Keysym::Return), Some(Action::Run(_))));
+    }
+
+    #[test]
+    fn a_picture_can_be_in_the_home_folder() {
+        assert_eq!(in_home(Path::new("/a/b.png")), Path::new("/a/b.png"));
+        assert_eq!(in_home(Path::new("~/b.png")), home().join("b.png"));
+        assert_eq!(in_home(Path::new("Pictures/b.png")), home().join("Pictures/b.png"));
     }
 }

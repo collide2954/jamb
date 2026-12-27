@@ -15,6 +15,7 @@ repository = "https://github.com/collide2954/jamb"
 anyhow = "1.0.105"
 futures = { version = "0.3.34", default-features = false, features = ["std"] }
 iced = { version = "0.14.0", default-features = false, features = ["advanced", "advanced-shaping", "thread-pool", "tiny-skia", "wayland"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 jamb-control = { path = "crates/jamb-control" }
 jamb-desk = { path = "crates/jamb-desk" }
 jamb-look = { path = "crates/jamb-look" }

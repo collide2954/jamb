@@ -63,6 +63,13 @@ off = 1      # after the lock
 suspend = 15 # only on the battery
 ```
 
+The file `~/.config/jamb/appearance.toml` has the colors and the background picture, a JPEG, PNG or WebP file:
+
+```toml
+scheme = "dark" # or "light"
+picture = "~/Pictures/mountains.jpg"
+```
+
 ## License
 
 Jamb has the [Apache License 2.0](LICENSE). Its icons are from [Lucide](https://lucide.dev), with [their own licenses](third-party/lucide/LICENSE).

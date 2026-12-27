@@ -18,6 +18,7 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Fullscreen;
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point};
 
 use crate::session;
 use crate::shell::{is_surface_of, title};
@@ -43,6 +44,8 @@ pub struct Lock {
     /// The password was right, and the windows fade in again.
     opened: bool,
     pub since: Instant,
+    /// The place of the pointer at the lock.
+    pointer: Point<f64, Logical>,
     /// The outputs that show the lock screen and nothing else.
     shown: BTreeSet<String>,
 }
@@ -56,6 +59,11 @@ impl Lock {
         // The motion ends slowly.
         let eased = 1.0 - (1.0 - passed) * (1.0 - passed);
         if self.opened { 1.0 - eased } else { eased }
+    }
+
+    /// The pointer would only cover the clock until somebody moves it.
+    pub fn hides_pointer(&self, at: Point<f64, Logical>) -> bool {
+        !self.opened && self.pointer == at
     }
 
     pub fn is_fading(&self) -> bool {
@@ -113,6 +121,7 @@ impl Jamb {
             fade: (fade && self.settings.motion).then(Instant::now),
             opened: false,
             since: Instant::now(),
+            pointer: self.pointer.current_location(),
             shown: BTreeSet::new(),
         });
         self.end_grabs();

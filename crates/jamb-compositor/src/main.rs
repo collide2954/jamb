@@ -1,6 +1,7 @@
 //! The Wayland compositor of Jamb.
 
 mod backend;
+mod background;
 mod cards;
 mod control;
 mod cursor;

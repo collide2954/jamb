@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 futures.workspace = true
+image.workspace = true
 jamb-control.workspace = true
 jamb-desk.workspace = true
 jamb-look.workspace = true

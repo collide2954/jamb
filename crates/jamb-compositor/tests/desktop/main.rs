@@ -842,3 +842,31 @@ fn a_video_keeps_the_screen_on_until_its_window_is_hidden() {
     desktop.press(&[SUPER, N]);
     desktop.wait(|state| state.locked);
 }
+
+#[test]
+fn the_background_is_sharp_behind_windows_and_blurred_behind_the_lock_screen() {
+    // The left half is red, and the right one is blue.
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("halves.png");
+    let color = |x, _| if x < 200 { rgba(RED) } else { rgba(BLUE) };
+    image::RgbaImage::from_fn(400, 300, color).save(&path).unwrap();
+    let appearance = format!("scheme = \"dark\"\nmotion = false\npicture = {path:?}");
+    let mut desktop = Desktop::start_with(800, 600, &appearance, "");
+    let sharp = |picture: &desktop::Picture| {
+        picture.pixel(390, 300) == RED && picture.pixel(410, 300) == BLUE
+    };
+    assert!(desktop.picture_with(sharp).is_none());
+
+    // The program for the lock screen opens no window here, so the background is all there is.
+    desktop.press(&[SUPER, ESCAPE]);
+    desktop.wait(|state| state.locked);
+    let picture = desktop.picture();
+    let red = |x| i16::from(picture.pixel(x, 300)[0]);
+    assert!(red(50) < i16::from(RED[0]) / 2);
+    assert!(red(50) > red(400) && red(400) > red(750));
+    assert!((red(398) - red(402)).abs() < 12);
+}
+
+fn rgba([red, green, blue]: [u8; 3]) -> image::Rgba<u8> {
+    image::Rgba([red, green, blue, 255])
+}

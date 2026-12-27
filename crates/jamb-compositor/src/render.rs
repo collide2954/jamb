@@ -23,6 +23,7 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 use smithay::wayland::compositor::with_states;
 
+use crate::background;
 use crate::cursor::Cursors;
 use crate::frame::{EdgeElement, Look, Rounded};
 use crate::state::Jamb;
@@ -33,6 +34,7 @@ render_elements! {
     Window=Rounded<CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     Picture=MemoryRenderBufferRenderElement<GlesRenderer>,
     Edge=EdgeElement,
+    Background=background::Element,
     Color=SolidColorRenderElement,
     Bar=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
 }
@@ -190,6 +192,7 @@ impl Jamb {
             cover,
             shade,
             lock,
+            background,
             ..
         } = self;
         let target = output.current_mode().map_or((1, 1).into(), |mode| mode.size);
@@ -199,7 +202,8 @@ impl Jamb {
             if darkness > 0.0 {
                 elements.push(area_of_color(shade, target, Color32F::BLACK, darkness));
             }
-            if area.to_f64().contains(at) {
+            let hidden = lock.as_ref().is_some_and(|lock| lock.hides_pointer(at));
+            if area.to_f64().contains(at) && !hidden {
                 let at = at - area.loc.to_f64();
                 let pointer =
                     Pointer { at, cursor, cursors: &mut *cursors, drag_icon: drag_icon.as_ref() };
@@ -211,7 +215,16 @@ impl Jamb {
                     let content = content(window, renderer, whole, scale, level);
                     elements.extend(content.map(Element::Bar));
                 }
-                elements.push(area_of_color(cover, target, paint(colors.desktop), level));
+                let blurred = background.blurred(output, target, scale, level);
+                // Text on the picture is readable only with a color between them.
+                let color = if blurred.is_some() { colors.veil } else { colors.desktop };
+                elements.push(area_of_color(
+                    cover,
+                    target,
+                    paint(color.with_opacity(1.0)),
+                    level * color.opacity,
+                ));
+                elements.extend(blurred.map(Element::from));
             }
             // A locked session is not only below the lock screen. It is not drawn at all.
             let visible = level < 1.0;
@@ -245,6 +258,9 @@ impl Jamb {
                     Element::Window(Rounded::new(programs, part, frame, look.radius, target))
                 }));
                 elements.push(Element::Edge(edge.element(programs, frame, look)));
+            }
+            if visible {
+                elements.extend(background.sharp(output, target, scale).map(Element::from));
             }
             elements
         };
