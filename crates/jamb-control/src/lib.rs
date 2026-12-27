@@ -30,6 +30,12 @@ pub const PANEL: &str = "jamb-panel";
 /// The app ID of a card with a notification.
 pub const CARD: &str = "jamb-card";
 
+/// The app ID of the lock screen. The title of its window is the name of the output.
+pub const LOCK: &str = "jamb-lock";
+
+/// The line that the lock screen writes to its standard output after the right password.
+pub const UNLOCK: &str = "unlock";
+
 /// A panel that opens below its place in the bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +64,7 @@ pub struct State {
     pub panel: Option<OpenPanel>,
     /// The number of notifications that the user has not seen in the list.
     pub unread: u32,
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +224,7 @@ mod tests {
             }],
             panel: Some(OpenPanel { panel: Panel::Clock, output: "eDP-1".into() }),
             unread: 2,
+            locked: false,
         }
     }
 

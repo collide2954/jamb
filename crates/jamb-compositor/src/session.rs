@@ -64,6 +64,11 @@ pub fn launch(jamb: &Jamb, list: List) -> bool {
     true
 }
 
+/// Returns the command for the lock screen, or nothing if it is not installed.
+pub fn lock_screen(jamb: &Jamb) -> Option<Command> {
+    component(jamb, "jamb-lock", "JAMB_LOCK")
+}
+
 /// Returns the command for a component of Jamb. The tests replace its program with a variable.
 fn component(jamb: &Jamb, name: &str, variable: &str) -> Option<Command> {
     let beside = || Some(env::current_exe().ok()?.with_file_name(name));

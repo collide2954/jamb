@@ -93,12 +93,8 @@ impl Jamb {
         {
             return;
         }
-        if let Some(mut menu) = self.menu.take().filter(|menu| !menu.has_ended()) {
-            menu.ungrab(PopupUngrabStrategy::All);
-            // The grabs last until the app destroys its menu, and an app can be slow.
-            let (keyboard, pointer) = (self.keyboard.clone(), self.pointer.clone());
-            keyboard.unset_grab(self);
-            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), self.milliseconds());
+        if self.menu.as_ref().is_some_and(|menu| !menu.has_ended()) {
+            self.end_grabs();
         }
         self.overlays += 1;
         let number = self.overlays;
@@ -124,6 +120,17 @@ impl Jamb {
             tracing::error!("Could not start a timer: {error}");
         }
         self.report();
+    }
+
+    /// Closes the menu of an app, and ends its grab or a drag.
+    pub fn end_grabs(&mut self) {
+        if let Some(mut menu) = self.menu.take().filter(|menu| !menu.has_ended()) {
+            menu.ungrab(PopupUngrabStrategy::All);
+        }
+        // The grabs last until the app destroys its menu, and an app can be slow.
+        let (keyboard, pointer) = (self.keyboard.clone(), self.pointer.clone());
+        keyboard.unset_grab(self);
+        pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), self.milliseconds());
     }
 
     pub fn close_overlay(&mut self) {

@@ -110,7 +110,7 @@ impl Jamb {
             tracing::warn!("Only the headless compositor accepts simulated input");
             return;
         }
-        let leaves_panel = matches!(
+        let acts = matches!(
             command,
             Command::Show { .. }
                 | Command::Focus { .. }
@@ -118,7 +118,11 @@ impl Jamb {
                 | Command::Run { .. }
                 | Command::Start { .. }
         );
-        if leaves_panel {
+        if self.is_locked() && (acts || matches!(command, Command::Panel { .. })) {
+            tracing::warn!("The session is locked, so a command had no effect");
+            return;
+        }
+        if acts {
             self.close_panel();
         }
         let time = self.milliseconds();

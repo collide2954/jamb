@@ -8,6 +8,7 @@ mod drag;
 mod frame;
 mod handlers;
 mod input;
+mod lock;
 mod overlay;
 mod render;
 mod session;

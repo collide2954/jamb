@@ -1,6 +1,6 @@
 //! The windows of the apps and the bars.
 
-use jamb_control::{BAR_HEIGHT, CARD, State};
+use jamb_control::{BAR_HEIGHT, CARD, LOCK, State};
 use jamb_desk::{Place, Rect, WindowId};
 use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType,
@@ -46,6 +46,9 @@ impl Jamb {
     /// Returns the window or the bar at a position, with the surface and its position.
     pub fn surface_at(&self, at: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
         let (window, origin) = self.space.element_under(at)?;
+        if self.is_locked() && !self.lock.as_ref().is_some_and(|lock| lock.has(window)) {
+            return None;
+        }
         let (surface, offset) =
             window.surface_under(at - origin.to_f64(), WindowSurfaceType::ALL)?;
         Some((surface, (offset + origin).to_f64()))
@@ -90,6 +93,7 @@ impl Jamb {
         self.arrange_bars();
         self.place_cards();
         self.place_overlay();
+        self.place_lock();
         self.focus_keyboard();
         self.report();
         self.queue_draw();
@@ -144,6 +148,7 @@ impl Jamb {
             actions: self.settings.actions(),
             panel: self.overlay.as_ref().and_then(Overlay::panel).cloned(),
             unread: self.unread,
+            locked: self.is_locked(),
         };
         self.control.report(state);
     }
@@ -154,7 +159,10 @@ impl Jamb {
             self.commit_unopened(index);
         } else if let Some(id) = self.id_of(surface) {
             self.commit_window(id);
-        } else if !self.commit_overlay(surface) && !self.commit_card(surface) {
+        } else if !self.commit_overlay(surface)
+            && !self.commit_card(surface)
+            && !self.commit_lock(surface)
+        {
             self.commit_bar(surface);
         }
     }
@@ -169,6 +177,10 @@ impl Jamb {
             let window = self.bars.remove(index);
             self.adopt_overlay(&window, &name);
             self.commit_overlay(surface);
+        } else if name == LOCK {
+            let window = self.bars.remove(index);
+            self.adopt_lock_window(&window);
+            self.commit_lock(surface);
         } else if name == CARD {
             let window = self.bars.remove(index);
             self.adopt_card(window);
@@ -382,6 +394,7 @@ impl XdgShellHandler for Jamb {
             self.space.unmap_elem(&bar);
         }
         self.close_card(surface);
+        self.close_lock_window(surface);
         if self.overlay.as_ref().is_some_and(|overlay| overlay.owns(surface)) {
             self.close_overlay();
         }
@@ -398,6 +411,7 @@ impl XdgShellHandler for Jamb {
         if self.bars.iter().any(|bar| is_surface_of(bar, surface.wl_surface())) {
             self.arrange_bars();
         } else {
+            self.place_lock();
             self.report();
         }
     }
@@ -433,7 +447,8 @@ impl XdgShellHandler for Jamb {
     }
 
     fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {
-        let Some(seat) = Seat::<Self>::from_resource(&seat) else {
+        let Some(seat) = Seat::<Self>::from_resource(&seat).filter(|_| !self.is_locked()) else {
+            surface.send_popup_done();
             return;
         };
         let kind = PopupKind::Xdg(surface);

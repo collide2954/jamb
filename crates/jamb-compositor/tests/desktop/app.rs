@@ -15,6 +15,8 @@ use wayland_protocols::xdg::shell::client::{
     xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
 
+use jamb_control::LOCK;
+
 use crate::desktop::{Color, Desktop};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -108,6 +110,11 @@ impl App {
         Self::connect(desktop, "jamb-wayland-1/components", name, color, None, size)
     }
 
+    /// Opens the window of the lock screen for the only output.
+    pub fn open_lock(desktop: &Desktop, color: Color) -> Self {
+        Self::connect(desktop, "jamb-wayland-1/components", LOCK, color, None, (100, 100))
+    }
+
     fn connect(
         desktop: &Desktop,
         socket: &str,
@@ -139,15 +146,20 @@ impl App {
         let shell = inner.globals.shell.as_ref().unwrap();
         let window = shell.get_xdg_surface(&surface, &handle, Part::Window);
         let toplevel = window.get_toplevel(&handle, ());
-        toplevel.set_title(title.into());
+        toplevel.set_title(if title == LOCK { "HEADLESS-1".into() } else { title.into() });
         let example = format!("org.example.{title}");
         toplevel.set_app_id(if title.starts_with("jamb-") { title.into() } else { example });
         surface.commit();
         inner.surface = Some(surface);
         inner.window = Some(window);
         let mut app = Self { connection, queue, inner, events: Vec::new() };
-        app.wait(|event| matches!(event, Event::Size(..)));
+        app.wait(|event| matches!(event, Event::Size(..) | Event::Close));
         app
+    }
+
+    /// Checks that the compositor has not ended the connection.
+    pub fn connected(&mut self) {
+        self.queue.roundtrip(&mut self.inner).unwrap();
     }
 
     /// Opens a menu at a place in the window with a grab, after a click.

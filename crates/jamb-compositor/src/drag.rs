@@ -31,7 +31,7 @@ struct Drag {
 impl Jamb {
     /// Starts a drag from the present position of the pointer.
     pub fn start_drag(&mut self, id: WindowId, resize: Option<Resize>, serial: Serial) {
-        let Some(rect) = self.desk.rect(id) else {
+        let Some(rect) = self.desk.rect(id).filter(|_| !self.is_locked()) else {
             return;
         };
         let pointer = self.pointer.clone();

@@ -12,16 +12,25 @@ use smithay::input::keyboard::{Keysym, ModifiersState, xkb};
 #[derive(Debug, Default)]
 pub struct Settings {
     pub scheme: Scheme,
+    /// Windows, panels and the lock screen move or fade.
+    pub motion: bool,
     pub scale: f64,
     pub touchpad: Touchpad,
     pub keys: Vec<(Shortcut, Action)>,
 }
 
 /// The file `appearance.toml`, which all components share.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct Appearance {
     scheme: Scheme,
+    motion: bool,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self { scheme: Scheme::default(), motion: true }
+    }
 }
 
 /// The file `compositor.toml`.
@@ -64,6 +73,7 @@ pub enum Action {
     Send(u8),
     Open(List),
     Panel(Panel),
+    Lock,
     LogOut,
 }
 
@@ -99,6 +109,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Super+Down", "place down"),
     ("Super+Up", "place up"),
     ("Super+Right", "place right"),
+    ("Super+Escape", "lock"),
     ("Super+Shift+Escape", "log out"),
 ];
 
@@ -146,7 +157,13 @@ impl Settings {
             ));
             1.0
         };
-        Self { scheme: appearance.scheme, scale, touchpad: compositor.touchpad, keys }
+        Self {
+            scheme: appearance.scheme,
+            motion: appearance.motion,
+            scale,
+            touchpad: compositor.touchpad,
+            keys,
+        }
     }
 
     /// Returns the action of a pressed key.
@@ -248,6 +265,7 @@ impl Action {
             Self::Open(List::Windows) => "List the windows",
             Self::Open(List::Keys) => "List the keys",
             Self::Panel(Panel::Clock) => "List the notifications",
+            Self::Lock => "Lock the screen",
             Self::LogOut => "Log out",
         };
         name.to_owned()
@@ -270,6 +288,7 @@ impl Action {
             ["windows"] => Self::Open(List::Windows),
             ["keys"] => Self::Open(List::Keys),
             ["notifications"] => Self::Panel(Panel::Clock),
+            ["lock"] => Self::Lock,
             ["log", "out"] => Self::LogOut,
             _ => return None,
         })
@@ -297,6 +316,7 @@ impl fmt::Display for Action {
             Self::Open(List::Windows) => f.write_str("windows"),
             Self::Open(List::Keys) => f.write_str("keys"),
             Self::Panel(Panel::Clock) => f.write_str("notifications"),
+            Self::Lock => f.write_str("lock"),
             Self::LogOut => f.write_str("log out"),
         }
     }

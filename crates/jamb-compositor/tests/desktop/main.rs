@@ -6,6 +6,7 @@ mod desktop;
 
 use app::{App, Event};
 use desktop::{BLUE, Desktop, GREEN, RED};
+use jamb_control::Command;
 
 const ESCAPE: u32 = 1;
 const DIGIT_1: u32 = 2;
@@ -113,7 +114,7 @@ fn a_hidden_window_comes_back_with_the_focus() {
     desktop.wait(|state| state.windows[0].hidden && !state.windows[0].focused);
     assert_eq!(desktop.picture().area_of(RED), None);
 
-    desktop.send(&jamb_control::Command::Focus { id });
+    desktop.send(&Command::Focus { id });
     desktop.wait(|state| !state.windows[0].hidden && state.windows[0].focused);
     assert_eq!(desktop.picture().area_of(RED), Some((9, 35, 300, 200)));
 }
@@ -599,9 +600,9 @@ fn a_panel_closes_after_a_click_beside_it_but_not_on_the_bar() {
 fn a_command_that_leaves_the_panel_closes_it() {
     let (mut desktop, _app, mut panel) = with_panel();
     let id = desktop.wait(|_| true).windows[0].id;
-    desktop.send(&jamb_control::Command::Unread { count: 3 });
+    desktop.send(&Command::Unread { count: 3 });
     assert!(desktop.wait(|state| state.unread == 3).panel.is_some());
-    desktop.send(&jamb_control::Command::Focus { id });
+    desktop.send(&Command::Focus { id });
     panel.wait(|event| *event == Event::Close);
     desktop.wait(|state| state.panel.is_none());
 }
@@ -647,4 +648,149 @@ fn cards_are_below_each_other_and_leave_the_keyboard_alone() {
     desktop.click(BUTTON_LEFT);
     second.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
     desktop.wait(|state| state.windows.len() == 1);
+}
+
+/// Locks the session and shows a lock screen in green.
+fn lock(desktop: &mut Desktop) -> App {
+    desktop.press(&[SUPER, ESCAPE]);
+    desktop.wait(|state| state.locked);
+    desktop.wait_for_lock_screens(1);
+    App::open_lock(desktop, GREEN)
+}
+
+#[test]
+fn a_locked_session_shows_only_the_lock_screen() {
+    let mut desktop = Desktop::start(800, 600);
+    let _bar = App::open_component(&desktop, "HEADLESS-1", BLUE);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    app.wait(|event| *event == Event::Focus(true));
+
+    // Nothing of the session is visible, also before the lock screen has drawn anything.
+    desktop.press(&[SUPER, ESCAPE]);
+    desktop.wait(|state| state.locked);
+    app.wait(|event| *event == Event::Focus(false));
+    let empty = |picture: &desktop::Picture| {
+        [RED, BLUE, ACCENT].iter().all(|color| picture.area_of(*color).is_none())
+    };
+    assert_eq!(desktop.picture_with(empty), None);
+
+    desktop.wait_for_lock_screens(1);
+    let mut screen = App::open_lock(&desktop, GREEN);
+    let whole = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((0, 0, 800, 600));
+    assert_eq!(desktop.picture_with(whole), None);
+
+    // All input goes to the lock screen, and no shortcut works.
+    screen.wait(|event| *event == Event::Focus(true));
+    desktop.press(&[A]);
+    screen.wait(|event| *event == Event::Key(A, false));
+    desktop.press(&[SUPER, Q]);
+    screen.wait(|event| *event == Event::Key(Q, false));
+    desktop.pointer(100, 100);
+    desktop.click(BUTTON_LEFT);
+    screen.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
+
+    desktop.end_lock_screen("unlock\n");
+    desktop.wait(|state| !state.locked);
+    app.events.clear();
+    app.wait(|event| *event == Event::Focus(true));
+    screen.wait(|event| *event == Event::Close);
+    let back = |picture: &desktop::Picture| picture.area_of(RED) == Some((9, 35, 300, 200));
+    assert_eq!(desktop.picture_with(back), None);
+    assert!(!app.events.iter().any(|event| matches!(event, Event::Key(..) | Event::Close)));
+}
+
+#[test]
+fn a_crash_of_the_lock_screen_does_not_unlock() {
+    let mut desktop = Desktop::start_with(800, 600, "motion = false", "");
+    let _app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    let screen = lock(&mut desktop);
+    // It ends without a word, then with others, and its window disappears.
+    drop(screen);
+    for (number, text) in [(2, ""), (3, "Unlock\nunlock me\n unlock\n"), (4, "unlock ")] {
+        desktop.end_lock_screen(text);
+        desktop.wait_for_lock_screens(number);
+        assert!(desktop.wait(|_| true).locked);
+        assert_eq!(desktop.picture().area_of(RED), None);
+    }
+
+    let mut screen = App::open_lock(&desktop, GREEN);
+    screen.wait(|event| *event == Event::Focus(true));
+    desktop.end_lock_screen("unlock\n");
+    desktop.wait(|state| !state.locked);
+}
+
+#[test]
+fn no_program_acts_on_a_locked_session() {
+    let mut desktop = Desktop::start_with(800, 600, "motion = false", "");
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    let mut screen = lock(&mut desktop);
+    screen.wait(|event| *event == Event::Focus(true));
+    let before = desktop.wait(|state| state.locked);
+
+    let id = before.windows[0].id;
+    for command in [
+        Command::Run { action: "close".into() },
+        Command::Run { action: "log out".into() },
+        Command::Run { action: "launcher".into() },
+        Command::Hide { id },
+        Command::Show { output: "HEADLESS-1".into(), workspace: 4 },
+        Command::Panel { panel: jamb_control::Panel::Clock, output: "HEADLESS-1".into() },
+        Command::Start { app: "test".into(), program: vec!["/usr/bin/false".into()] },
+    ] {
+        desktop.send(&command);
+    }
+    // A new window, a card, a panel and the launcher stay below it.
+    let _late = App::open(&desktop, "Late", BLUE, (300, 200));
+    let _card = App::open_part(&desktop, jamb_control::CARD, BLUE, (300, 60));
+    desktop.press(&[J]);
+    screen.wait(|event| *event == Event::Key(J, false));
+    desktop.wait(|state| state.windows.len() == 2);
+    let picture = desktop.picture();
+    assert_eq!(picture.area_of(GREEN), Some((0, 0, 800, 600)));
+
+    desktop.end_lock_screen("unlock\n");
+    let after = desktop.wait(|state| !state.locked);
+    assert_eq!((after.outputs, after.panel), (before.outputs, None));
+    assert!(after.windows.iter().all(|window| !window.hidden));
+    desktop.press(&[A]);
+    drop(screen);
+    app.connected();
+}
+
+#[test]
+fn a_menu_and_the_launcher_end_with_the_lock() {
+    let mut desktop = Desktop::start_with(800, 600, "motion = false", "");
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.pointer(100, 100);
+    desktop.click(BUTTON_LEFT);
+    app.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
+    app.open_menu(Some(BLUE), 50, 50);
+    let mut screen = lock(&mut desktop);
+    screen.wait(|event| *event == Event::Focus(true));
+    desktop.press(&[A]);
+    screen.wait(|event| *event == Event::Key(A, false));
+    assert!(!app.events.contains(&Event::Key(A, true)));
+    assert_eq!(desktop.picture().area_of(BLUE), None);
+    desktop.end_lock_screen("unlock\n");
+    desktop.wait(|state| !state.locked);
+    app.close_menu();
+
+    // The launcher is open, and then the action comes from it.
+    desktop.press(&[SUPER, SPACE]);
+    let mut launcher = App::open_launcher(&desktop, BLUE, (400, 100));
+    launcher.wait(|event| *event == Event::Focus(true));
+    desktop.send(&Command::Run { action: "lock".into() });
+    desktop.wait(|state| state.locked);
+    launcher.wait(|event| *event == Event::Close);
+}
+
+#[test]
+fn a_lock_screen_without_a_lock_has_no_window() {
+    let mut desktop = Desktop::start(800, 600);
+    let fake = App::open_lock(&desktop, GREEN);
+    assert_eq!(fake.events.last(), Some(&Event::Close));
+    assert_eq!(desktop.picture().area_of(GREEN), None);
 }

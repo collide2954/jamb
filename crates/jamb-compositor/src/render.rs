@@ -7,11 +7,13 @@ use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
 use smithay::backend::renderer::element::render_elements;
+use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     WaylandSurfaceRenderElement, render_elements_from_surface_tree,
 };
 use smithay::backend::renderer::element::utils::CropRenderElement;
 use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::desktop::{PopupManager, Window};
 use smithay::input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData};
@@ -31,6 +33,7 @@ render_elements! {
     Window=Rounded<CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
     Picture=MemoryRenderBufferRenderElement<GlesRenderer>,
     Edge=EdgeElement,
+    Color=SolidColorRenderElement,
     Bar=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
 }
 
@@ -135,11 +138,12 @@ fn content(
     renderer: &mut GlesRenderer,
     frame: Rectangle<i32, Physical>,
     scale: f64,
+    opacity: f32,
 ) -> impl Iterator<Item = CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> {
     let surfaces = window.toplevel().map(|toplevel| {
         let offset = window.geometry().loc.to_f64().to_physical(scale).to_i32_round();
         let (surface, at) = (toplevel.wl_surface(), frame.loc - offset);
-        render_elements_from_surface_tree(renderer, surface, at, scale, 1.0, Kind::Unspecified)
+        render_elements_from_surface_tree(renderer, surface, at, scale, opacity, Kind::Unspecified)
     });
     let surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = surfaces.unwrap_or_default();
     surfaces
@@ -156,6 +160,8 @@ impl Jamb {
         let scale = output.current_scale().fractional_scale();
         let colors = colors(self.settings.scheme);
         let at = self.pointer.current_location();
+        let level = self.lock_level();
+        let lock_window = self.lock_window(output);
         let Self {
             backend,
             programs,
@@ -167,6 +173,8 @@ impl Jamb {
             cursor,
             cursors,
             drag_icon,
+            cover,
+            lock,
             ..
         } = self;
         let target = output.current_mode().map_or((1, 1).into(), |mode| mode.size);
@@ -179,7 +187,31 @@ impl Jamb {
                     Pointer { at, cursor, cursors: &mut *cursors, drag_icon: drag_icon.as_ref() };
                 elements.extend(pointer.elements(renderer, scale));
             }
-            for window in space.elements_for_output(output).rev() {
+            if level > 0.0 {
+                let whole = Rectangle::from_size(target);
+                if let Some(window) = &lock_window {
+                    let content = content(window, renderer, whole, scale, level);
+                    elements.extend(content.map(Element::Bar));
+                }
+                // The next frame has another color, and the renderer has to notice it.
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "The level is between 0 and 1"
+                )]
+                let commit = CommitCounter::from((level * 10_000.0) as usize);
+                let color = paint(colors.desktop) * level;
+                let kind = Kind::Unspecified;
+                elements.push(
+                    SolidColorRenderElement::new(cover.clone(), whole, commit, color, kind).into(),
+                );
+            }
+            // A locked session is not only below the lock screen. It is not drawn at all.
+            let visible = level < 1.0;
+            for window in space.elements_for_output(output).rev().filter(|_| visible) {
+                if lock.as_ref().is_some_and(|lock| lock.has(window)) {
+                    continue;
+                }
                 let Some(location) = space.element_location(window) else {
                     continue;
                 };
@@ -187,7 +219,7 @@ impl Jamb {
                 let size = window.geometry().size.to_f64().to_physical(scale).to_i32_round();
                 let frame = Rectangle::new(at, size);
                 elements.extend(menus(window, renderer, at, scale));
-                let content = content(window, renderer, frame, scale);
+                let content = content(window, renderer, frame, scale, 1.0);
 
                 let opened = windows.iter_mut().find(|(_, opened)| opened.window == *window);
                 let card = cards.iter_mut().find(|card| card.window == *window);
@@ -215,7 +247,12 @@ impl Jamb {
     pub fn send_frame_callbacks(&self, output: &Output) {
         let time = self.clock.now();
         let shown = |_: &WlSurface, _: &_| Some(output.clone());
+        let covered = self.lock_level() >= 1.0;
         for window in self.space.elements_for_output(output) {
+            // An app that nobody sees does not need to draw.
+            if covered && !self.lock.as_ref().is_some_and(|lock| lock.has(window)) {
+                continue;
+            }
             window.send_frame(output, time, None, shown);
         }
         // The first frame of a window comes before its first place on the screen.

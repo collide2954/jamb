@@ -9,6 +9,7 @@ use std::{env, fs, mem};
 use anyhow::{Context, Result};
 use jamb_control::BAR_HEIGHT;
 use jamb_desk::{Desk, Rect, WindowId};
+use smithay::backend::renderer::element::Id;
 use smithay::desktop::{PopupGrab, PopupManager, Space, Window};
 use smithay::input::keyboard::{KeyboardHandle, Keycode, XkbConfig};
 use smithay::input::pointer::{CursorImageStatus, PointerHandle};
@@ -41,6 +42,7 @@ use crate::cards::Card;
 use crate::control::Control;
 use crate::cursor::Cursors;
 use crate::frame::{Edge, Programs};
+use crate::lock::Lock;
 use crate::overlay::Overlay;
 use crate::settings::Settings;
 use crate::{session, shell};
@@ -79,6 +81,11 @@ pub struct Jamb {
     pub overlays: u64,
     /// The number of notifications that the user has not seen in the list.
     pub unread: u32,
+    pub lock: Option<Lock>,
+    /// The identity of the area that covers a locked session.
+    pub cover: Id,
+    /// The number of lock screens that this session has started.
+    pub locks: u64,
     pub next_id: WindowId,
 
     _seat: Seat<Self>,
@@ -218,6 +225,9 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         overlay: None,
         overlays: 0,
         unread: 0,
+        lock: None,
+        cover: Id::new(),
+        locks: 0,
         next_id: 1,
         _seat: seat,
         keyboard,
@@ -387,6 +397,7 @@ impl Jamb {
     }
 
     fn draw(&mut self, output: &Output) {
+        let before = self.lock_level();
         let waits_for_screen = match self.render(output) {
             Ok(waits) => waits,
             Err(error) => {
@@ -394,7 +405,8 @@ impl Jamb {
                 false
             }
         };
-        self.set_frame(output, Frame::Waiting { again: false });
+        let level = self.lock_level();
+        self.set_frame(output, Frame::Waiting { again: fades(before) || fades(level) });
         self.send_frame_callbacks(output);
         if !waits_for_screen {
             let refresh = output.current_mode().map_or(60_000, |mode| mode.refresh.max(1_000));
@@ -421,14 +433,23 @@ impl Jamb {
         self.clock.now().as_millis()
     }
 
-    /// Moves the keyboard focus to the launcher or the panel, or without them to the focused window.
+    /// Moves the keyboard focus to the lock screen, the launcher or the panel, or without them to the focused window.
     pub fn focus_keyboard(&mut self) {
         let focused = || Some(&self.windows.get(&self.desk.focused()?)?.window);
-        let window = self.overlay.as_ref().and_then(Overlay::window).or_else(focused);
+        let window = if self.is_locked() {
+            self.lock_focus()
+        } else {
+            self.overlay.as_ref().and_then(Overlay::window).or_else(focused)
+        };
         let surface = window.and_then(|window| Some(window.toplevel()?.wl_surface().clone()));
         if self.keyboard.current_focus() != surface {
             let keyboard = self.keyboard.clone();
             keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
         }
     }
+}
+
+/// Returns true while the lock screen is partly visible, so that the next frame differs from this one.
+fn fades(level: f32) -> bool {
+    level > 0.0 && level < 1.0
 }

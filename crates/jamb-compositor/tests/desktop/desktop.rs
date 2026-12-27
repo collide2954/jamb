@@ -2,6 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::BufReader;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -17,6 +18,9 @@ pub const GREEN: Color = [0x10, 0xc0, 0x30];
 pub const BLUE: Color = [0x20, 0x30, 0xd0];
 
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The flag `O_NONBLOCK` of Linux.
+const NONBLOCK: i32 = 0o4000;
 
 pub struct Desktop {
     process: Child,
@@ -46,6 +50,9 @@ impl Desktop {
             .env("JAMB_NOTIFICATIONS", "none")
             // The tests open the window of the launcher themselves.
             .env("JAMB_LAUNCHER", "/usr/bin/true")
+            // The program for the lock screen waits for the test, which opens its window.
+            .env("JAMB_LOCK", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/lock.sh"))
+            .env("JAMB_TEST", folder.path())
             .stdin(Stdio::null())
             .spawn()
             .unwrap();
@@ -121,6 +128,21 @@ impl Desktop {
         self.button(code, false);
     }
 
+    /// Waits until the compositor has started the lock screen this many times.
+    pub fn wait_for_lock_screens(&self, number: usize) {
+        let start = Instant::now();
+        let path = self.folder.path().join("lock-screens");
+        while fs::read_to_string(&path).unwrap_or_default().lines().count() < number {
+            assert!(start.elapsed() < PATIENCE, "The lock screen did not start");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Lets the program of the lock screen write a text and end.
+    pub fn end_lock_screen(&self, text: &str) {
+        fs::write(self.folder.path().join("lock-input"), text).unwrap();
+    }
+
     pub fn picture(&mut self) -> Picture {
         let path = self.folder.path().join("picture.png");
         let _ = fs::remove_file(&path);
@@ -157,6 +179,9 @@ impl Drop for Desktop {
     fn drop(&mut self) {
         let _ = self.process.kill();
         let _ = self.process.wait();
+        // The program of the lock screen ends with its input. Without a reader, this does not wait for one.
+        let input = self.folder.path().join("lock-input");
+        let _ = File::options().write(true).custom_flags(NONBLOCK).open(input);
     }
 }
 

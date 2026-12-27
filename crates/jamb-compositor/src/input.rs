@@ -77,6 +77,8 @@ impl Jamb {
             let terminal = key.modified_sym().raw().wrapping_sub(Keysym::XF86_Switch_VT_1.raw());
             let pressed = if terminal < 12 {
                 Some(Pressed::Terminal(i32::try_from(terminal).unwrap_or(0) + 1))
+            } else if jamb.is_locked() {
+                None
             } else {
                 let symbol = key.raw_latin_sym_or_raw_current_sym();
                 let action = symbol.and_then(|symbol| jamb.settings.action(*modifiers, symbol));
@@ -98,7 +100,14 @@ impl Jamb {
     }
 
     pub fn run(&mut self, action: Action) {
+        if self.is_locked() {
+            return;
+        }
         match action {
+            Action::Lock => {
+                self.lock(true);
+                return;
+            }
             Action::Run(program) => {
                 session::spawn(self, session::app_of(&program), &program);
                 return;
@@ -182,7 +191,7 @@ impl Jamb {
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.pointer.clone();
         let event = ButtonEvent { button, state, serial, time };
-        if state == ButtonState::Released || pointer.is_grabbed() {
+        if state == ButtonState::Released || pointer.is_grabbed() || self.is_locked() {
             pointer.button(self, &event);
             pointer.frame(self);
             return;
