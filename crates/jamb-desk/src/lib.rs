@@ -13,4 +13,4 @@ pub use place::{Direction, Place, Row, Side, Width};
 pub use rect::Rect;
 
 /// The gap in logical pixels between placed windows, and between them and the edges of the screen.
-pub const GAP: i32 = 4;
+pub const GAP: i32 = 8;

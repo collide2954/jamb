@@ -18,10 +18,7 @@ use iced::{
     window,
 };
 use jamb_control::{BAR_HEIGHT, Command, Sender, State, States, Window};
-use jamb_look::{Color, Colors, FONT, RADIUS, TEXT_SIZE, colors};
-
-/// The space at the left and the right of a text in a button.
-const PADDING: f32 = 8.0;
+use jamb_look::{Color, Colors, FONT, RADIUS, SPACE, TEXT_SIZE, colors};
 
 /// The height of the bar above its line.
 #[expect(clippy::cast_precision_loss, reason = "The height is a small number")]
@@ -172,8 +169,8 @@ impl Bar {
             let width = model::name_width(windows.len(), size.width);
             row(windows.into_iter().map(|window| name(window, width, colors))).into()
         });
-        let clock = container(text(&self.clock)).padding([0.0, PADDING]);
-        let content = row![row(workspaces), Space::new().width(PADDING), names, clock]
+        let clock = container(text(&self.clock)).padding([0.0, SPACE]);
+        let content = row![row(workspaces), Space::new().width(SPACE), names, clock]
             .height(HEIGHT)
             .align_y(Alignment::Center);
         let line =
@@ -185,9 +182,9 @@ impl Bar {
 /// The name of a window. A click focuses the window, and a middle click hides it.
 fn name(window: &Window, width: f32, colors: Colors) -> Element<'_, Message> {
     let color = if window.hidden { colors.dim_text } else { colors.text };
-    let label = model::cut(model::name(window), width - 2.0 * PADDING, measure);
+    let label = model::cut(model::name(window), width - 2.0 * SPACE, measure);
     let label = text(label).wrapping(core_text::Wrapping::None).color(paint(color));
-    let label = container(label).padding([0.0, PADDING]).width(width).clip(true);
+    let label = container(label).padding([0.0, SPACE]).width(width).clip(true);
     let focus = Message::Send(Command::Focus { id: window.id });
     let hide = Message::Send(Command::Hide { id: window.id });
     mouse_area(item(label.into(), colors, window.focused).on_press(focus))

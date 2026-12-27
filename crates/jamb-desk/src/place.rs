@@ -128,14 +128,14 @@ mod tests {
         use Direction::Left;
         let widths: Vec<i32> =
             (1..=4).map(|count| press(&vec![Left; count]).unwrap().rect(AREA).w).collect();
-        assert_eq!(widths, [954, 634, 1274, 954]);
+        assert_eq!(widths, [948, 629, 1267, 948]);
     }
 
     #[test]
     fn up_and_down_reach_the_quarters() {
         use Direction::{Down, Right, Up};
-        assert_eq!(press(&[Right, Up]).unwrap().rect(AREA), Rect::new(962, 30, 954, 521));
-        assert_eq!(press(&[Right, Down]).unwrap().rect(AREA), Rect::new(962, 555, 954, 521));
+        assert_eq!(press(&[Right, Up]).unwrap().rect(AREA), Rect::new(964, 34, 948, 515));
+        assert_eq!(press(&[Right, Down]).unwrap().rect(AREA), Rect::new(964, 557, 948, 515));
         assert_eq!(press(&[Right, Down, Up]), press(&[Right]));
         assert_eq!(press(&[Right, Up, Down]), press(&[Right]));
     }

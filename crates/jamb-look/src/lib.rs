@@ -55,10 +55,16 @@ pub struct Colors {
     pub line: Color,
     /// The background of an item below the pointer.
     pub hovered: Color,
-    /// The background of the present item, such as the shown workspace.
+    /// The background of the present item of the bar, such as the shown workspace.
     pub selected: Color,
-    /// The line around the active window, the selection and links.
+    /// The line around the active window, the ring around the focused control, and links.
     pub accent: Color,
+    /// The background of the selected row of a list and of the main button of a dialog.
+    pub accent_fill: Color,
+    /// The background of a button for an action without an undo.
+    pub danger_fill: Color,
+    /// All text on [`Self::accent_fill`] and [`Self::danger_fill`].
+    pub fill_text: Color,
 }
 
 pub const fn colors(scheme: Scheme) -> Colors {
@@ -80,16 +86,43 @@ pub const fn colors(scheme: Scheme) -> Colors {
         hovered: ink.with_opacity(0.05).over(surface),
         selected: ink.with_opacity(0.12).over(surface),
         accent: Color::new(0x0035_84e4),
+        // White text on the accent itself has a contrast of only 3.8.
+        accent_fill: Color::new(0x001c_71d8),
+        danger_fill: Color::new(0x00e0_1b24),
+        fill_text: Color::new(0x00ff_ffff),
     }
 }
 
 /// The font of the interface.
 pub const FONT: &str = "Adwaita Sans";
 
-/// The size of the text in logical pixels.
+// All sizes are in logical pixels.
+
+/// The size of all text except the secondary one. A heading has the same size in bold.
 pub const TEXT_SIZE: f32 = 13.0;
 
-/// The radius of the corners in logical pixels.
+/// The size of secondary text, such as a time or a shortcut.
+pub const SMALL_TEXT_SIZE: f32 = 11.0;
+
+/// The space inside a control.
+pub const SPACE_INSIDE: f32 = 4.0;
+
+/// The space between controls and at the edges of a panel. The gap between windows has the same size.
+pub const SPACE: f32 = 8.0;
+
+/// The space between groups.
+pub const SPACE_GROUPS: f32 = 16.0;
+
+/// The height of a row in a list or a menu.
+pub const ROW_HEIGHT: f32 = 24.0;
+
+/// The height of the top row of an app, with its tools, its title and the window buttons.
+pub const HEADER_HEIGHT: f32 = 30.0;
+
+/// The width of the ring around the control with the keyboard focus.
+pub const RING_WIDTH: f32 = 2.0;
+
+/// The radius of the corners.
 pub const RADIUS: f32 = 4.0;
 
 #[cfg(test)]
@@ -117,6 +150,17 @@ mod tests {
                 assert!(contrast(colors.dim_text, below) >= 3.9, "{scheme:?}");
             }
             assert!(contrast(colors.dim_text, colors.surface) >= 4.5, "{scheme:?}");
+            for below in [colors.accent_fill, colors.danger_fill] {
+                assert!(contrast(colors.fill_text, below) >= 4.5, "{scheme:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_ring_is_clear_on_the_surface() {
+        for scheme in [Scheme::Light, Scheme::Dark] {
+            let colors = colors(scheme);
+            assert!(contrast(colors.accent, colors.surface) >= 3.0, "{scheme:?}");
         }
     }
 

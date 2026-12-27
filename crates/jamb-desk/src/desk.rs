@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(desk.focused(), Some(2));
         assert_eq!(
             desk.stack(),
-            [(1, Rect::new(4, 30, 800, 600)), (2, Rect::new(808, 30, 800, 600))]
+            [(1, Rect::new(8, 34, 800, 600)), (2, Rect::new(816, 34, 800, 600))]
         );
     }
 
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(desk.rect(1), Some(Rect::new(0, 26, 1920, 1054)));
         desk.resized(1, (1920, 1054));
         desk.place_towards(Direction::Down);
-        assert_eq!(desk.rect(1), Some(Rect::new(4, 30, 800, 600)));
+        assert_eq!(desk.rect(1), Some(Rect::new(8, 34, 800, 600)));
     }
 
     #[test]

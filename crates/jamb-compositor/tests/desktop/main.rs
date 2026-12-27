@@ -33,9 +33,9 @@ fn a_window_opens_below_the_bar_with_its_own_size() {
     assert_eq!(state.windows[0].app_id, "org.example.Notes");
     assert!(state.windows[0].focused);
 
-    // The space of 4 pixels is below the bar of 26 pixels.
+    // The gap of 8 pixels is below the bar of 26 pixels.
     let picture = desktop.picture();
-    assert_eq!(picture.area_of(RED), Some((4, 30, 300, 200)));
+    assert_eq!(picture.area_of(RED), Some((8, 34, 300, 200)));
 }
 
 #[test]
@@ -47,9 +47,9 @@ fn a_second_window_opens_in_the_free_area() {
     let state = desktop.wait(|state| state.windows.len() == 2);
     assert!(state.windows[1].focused);
     let picture = desktop.picture();
-    assert_eq!(picture.area_of(RED), Some((4, 30, 300, 200)));
+    assert_eq!(picture.area_of(RED), Some((8, 34, 300, 200)));
     // The area below the first window is larger than the one at its right.
-    assert_eq!(picture.area_of(GREEN), Some((4, 234, 300, 200)));
+    assert_eq!(picture.area_of(GREEN), Some((8, 242, 300, 200)));
 }
 
 #[test]
@@ -59,9 +59,9 @@ fn the_arrow_keys_place_the_window() {
     desktop.wait(|state| state.windows.len() == 1);
 
     desktop.press(&[SUPER, LEFT]);
-    app.wait(|event| matches!(event, Event::Size(394, _)));
+    app.wait(|event| matches!(event, Event::Size(388, _)));
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((4, 30, 394, 566))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((8, 34, 388, 558))),
         None
     );
 
@@ -76,7 +76,7 @@ fn the_arrow_keys_place_the_window() {
     desktop.press(&[SUPER, DOWN]);
     app.wait(|event| matches!(event, Event::Size(300, 200)));
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((4, 30, 300, 200))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((8, 34, 300, 200))),
         None
     );
 }
@@ -109,7 +109,7 @@ fn a_hidden_window_comes_back_with_the_focus() {
 
     desktop.send(&jamb_control::Command::Focus { id });
     desktop.wait(|state| !state.windows[0].hidden && state.windows[0].focused);
-    assert_eq!(desktop.picture().area_of(RED), Some((4, 30, 300, 200)));
+    assert_eq!(desktop.picture().area_of(RED), Some((8, 34, 300, 200)));
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn super_and_a_button_move_and_resize() {
     desktop.pointer(200, 150);
     desktop.button(BUTTON_LEFT, false);
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((104, 80, 300, 200))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((108, 84, 300, 200))),
         None
     );
 
@@ -173,7 +173,7 @@ fn super_and_a_button_move_and_resize() {
     desktop.key(SUPER, false);
     app.wait(|event| *event == Event::Size(320, 210));
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((84, 70, 320, 210))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((88, 74, 320, 210))),
         None
     );
     assert!(!app.events.iter().any(|event| matches!(event, Event::Button(..))));
@@ -184,13 +184,13 @@ fn the_edge_of_a_window_resizes_it() {
     let mut desktop = Desktop::start(800, 600);
     let mut app = App::open(&desktop, "Notes", RED, (300, 200));
     desktop.wait(|state| state.windows.len() == 1);
-    desktop.pointer(306, 130);
+    desktop.pointer(310, 130);
     desktop.button(BUTTON_LEFT, true);
-    desktop.pointer(356, 130);
+    desktop.pointer(360, 130);
     desktop.button(BUTTON_LEFT, false);
     app.wait(|event| *event == Event::Size(350, 200));
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((4, 30, 350, 200))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((8, 34, 350, 200))),
         None
     );
 }
@@ -200,9 +200,9 @@ fn an_app_that_reads_no_events_does_not_stop_the_desktop() {
     let mut desktop = Desktop::start(800, 600);
     let _app = App::open(&desktop, "Notes", RED, (300, 200));
     desktop.wait(|state| state.windows.len() == 1);
-    desktop.pointer(306, 130);
+    desktop.pointer(310, 130);
     desktop.button(BUTTON_LEFT, true);
-    for x in 306..400 {
+    for x in 310..400 {
         desktop.pointer(x, 130);
     }
     desktop.button(BUTTON_LEFT, false);

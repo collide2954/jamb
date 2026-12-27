@@ -100,25 +100,25 @@ mod tests {
 
     #[test]
     fn the_first_window_opens_at_the_top_left() {
-        assert_eq!(position(AREA, (800, 600), &[]), (4, 30));
+        assert_eq!(position(AREA, (800, 600), &[]), (8, 34));
     }
 
     #[test]
     fn a_second_window_opens_beside_the_first() {
-        assert_eq!(position(AREA, (800, 600), &[Rect::new(4, 30, 800, 600)]), (808, 30));
+        assert_eq!(position(AREA, (800, 600), &[Rect::new(8, 34, 800, 600)]), (816, 34));
     }
 
     #[test]
     fn the_largest_free_area_wins() {
-        // 600 pixels are free at the left and 716 at the right.
-        let middle = Rect::new(608, 30, 588, 1046);
-        assert_eq!(position(AREA, (500, 500), &[middle]), (1200, 30));
+        // 600 pixels are free at the left and 700 at the right.
+        let middle = Rect::new(616, 34, 588, 1038);
+        assert_eq!(position(AREA, (500, 500), &[middle]), (1212, 34));
     }
 
     #[test]
     fn a_window_without_space_covers_the_older_window() {
-        let recent = Rect::new(4, 30, 954, 1046);
-        let old = Rect::new(962, 30, 954, 1046);
+        let recent = Rect::new(8, 34, 948, 1038);
+        let old = Rect::new(964, 34, 948, 1038);
         let (x, y) = position(AREA, (900, 900), &[recent, old]);
         let new = Rect::new(x, y, 900, 900);
         assert_eq!(new.overlap(recent), 0);
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn a_window_larger_than_the_screen_shows_its_top_left_corner() {
-        assert_eq!(position(AREA, (3000, 2000), &[]), (4, 30));
+        assert_eq!(position(AREA, (3000, 2000), &[]), (8, 34));
     }
 
     fn rects() -> impl Strategy<Value = Vec<Rect>> {
