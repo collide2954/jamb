@@ -51,7 +51,7 @@ pub struct Window {
     pub focused: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
     /// Shows a workspace on an output.
@@ -191,8 +191,8 @@ mod tests {
         #[test]
         fn each_title_stays_on_one_line(title in any::<String>()) {
             let line = encode(&state(&title)).unwrap();
-            prop_assert_eq!(line.iter().filter(|byte| **byte == b'\n').count(), 1);
             let line = String::from_utf8(line).unwrap();
+            prop_assert_eq!(line.find('\n'), Some(line.len() - 1));
             prop_assert_eq!(decode::<State>(&line).unwrap(), state(&title));
         }
     }
