@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use app::{App, Event};
 use desktop::{BLUE, Desktop, GREEN, RED};
-use jamb_control::Command;
+use jamb_control::{CARD, Command, Device, LEVEL, Level};
 
 const ESCAPE: u32 = 1;
 const CAPS_LOCK: u32 = 58;
@@ -28,7 +28,11 @@ const UP: u32 = 103;
 const LEFT: u32 = 105;
 const RIGHT: u32 = 106;
 const DOWN: u32 = 108;
+const MUTE: u32 = 113;
+const VOLUME_DOWN: u32 = 114;
+const VOLUME_UP: u32 = 115;
 const SUPER: u32 = 125;
+const MICROPHONE_MUTE: u32 = 248;
 
 /// The line around the focused window.
 const ACCENT: [u8; 3] = [0x35, 0x84, 0xe4];
@@ -525,7 +529,6 @@ fn the_launcher_closes_an_open_menu() {
 
 #[test]
 fn a_component_runs_actions_and_starts_apps() {
-    use jamb_control::Command;
     let mut desktop = Desktop::start(800, 600);
     let mut app = App::open(&desktop, "Notes", RED, (300, 200));
     let state = desktop.wait(|state| state.windows.len() == 1);
@@ -552,7 +555,7 @@ fn a_component_runs_actions_and_starts_apps() {
 
 /// Opens an app and then a panel by a command of the bar.
 fn with_panel() -> (Desktop, App, App) {
-    use jamb_control::{Command, OpenPanel, PANEL, Panel};
+    use jamb_control::{OpenPanel, PANEL, Panel};
     let mut desktop = Desktop::start(800, 600);
     let app = App::open(&desktop, "Notes", RED, (300, 200));
     let state = desktop.wait(|state| state.windows.len() == 1);
@@ -627,7 +630,6 @@ fn a_panel_that_does_not_appear_gives_the_keys_back() {
 
 #[test]
 fn cards_are_below_each_other_and_leave_the_keyboard_alone() {
-    use jamb_control::CARD;
     let mut desktop = Desktop::start(800, 600);
     let mut app = App::open(&desktop, "Notes", RED, (300, 200));
     app.wait(|event| *event == Event::Focus(true));
@@ -654,6 +656,82 @@ fn cards_are_below_each_other_and_leave_the_keyboard_alone() {
     desktop.click(BUTTON_LEFT);
     second.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
     desktop.wait(|state| state.windows.len() == 1);
+}
+
+const fn level(of: Device, percent: u8, muted: bool) -> Level {
+    Level { of, percent, muted }
+}
+
+#[test]
+fn the_volume_keys_change_the_volume_and_show_it_for_a_moment() {
+    let mut desktop = Desktop::start(800, 600);
+    let app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.press(&[VOLUME_UP]);
+    desktop.wait(|state| state.level == Some(level(Device::Sound, 45, false)));
+    desktop.press(&[MUTE]);
+    desktop.wait(|state| state.level == Some(level(Device::Sound, 45, true)));
+    desktop.press(&[VOLUME_DOWN]);
+    desktop.wait(|state| state.level == Some(level(Device::Sound, 40, true)));
+    // The key for more also ends the silence.
+    desktop.press(&[VOLUME_UP]);
+    desktop.wait(|state| state.level == Some(level(Device::Sound, 45, false)));
+    desktop.press(&[MICROPHONE_MUTE]);
+    desktop.wait(|state| state.level == Some(level(Device::Microphone, 42, true)));
+    desktop.wait(|state| state.level.is_none());
+    for code in [VOLUME_UP, VOLUME_DOWN, MUTE, MICROPHONE_MUTE] {
+        assert!(!has_key(&app, code));
+    }
+}
+
+#[test]
+fn a_held_volume_key_repeats_until_its_release() {
+    let mut desktop = Desktop::start(800, 600);
+    desktop.key(VOLUME_DOWN, true);
+    desktop.wait(|state| state.level == Some(level(Device::Sound, 20, false)));
+    desktop.key(VOLUME_DOWN, false);
+    desktop.wait(|state| state.level.is_none());
+    // One more change can be on its way at the release.
+    desktop.press(&[MUTE]);
+    let shown = desktop.wait(|state| state.level.is_some()).level.unwrap();
+    assert!((15..=20).contains(&shown.percent), "{shown:?}");
+}
+
+#[test]
+fn the_volume_keys_also_work_on_the_lock_screen() {
+    let mut desktop = Desktop::start(800, 600);
+    let screen = lock(&mut desktop);
+    desktop.press(&[VOLUME_UP]);
+    let state = desktop.wait(|state| state.level.is_some());
+    assert_eq!((state.level, state.locked), (Some(level(Device::Sound, 45, false)), true));
+    assert!(!has_key(&screen, VOLUME_UP));
+
+    // The compositor draws no other window on the lock screen, also not this one.
+    let _card = App::open_part(&desktop, LEVEL, RED, (240, 40));
+    let covered = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((0, 0, 800, 600));
+    assert_eq!(desktop.picture_with(covered), None);
+}
+
+#[test]
+fn the_card_with_a_level_is_at_the_lower_edge_and_takes_no_click() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    // The window fills the screen.
+    desktop.press(&[SUPER, UP]);
+    app.wait(|event| matches!(event, Event::Size(782, 556)));
+    let _notification = App::open_part(&desktop, CARD, BLUE, (200, 60));
+    let _card = App::open_part(&desktop, LEVEL, GREEN, (240, 40));
+    let shown = |picture: &desktop::Picture| {
+        picture.area_of(GREEN) == Some((280, 551, 240, 40))
+            && picture.area_of(BLUE) == Some((591, 35, 200, 60))
+    };
+    assert_eq!(desktop.picture_with(shown), None);
+
+    desktop.pointer(400, 570);
+    desktop.click(BUTTON_LEFT);
+    app.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
+    assert!(desktop.wait(|_| true).windows[0].focused);
 }
 
 /// Locks the session and shows a lock screen in green.
@@ -755,7 +833,7 @@ fn no_program_acts_on_a_locked_session() {
     }
     // A new window, a card, a panel and the launcher stay below it.
     let _late = App::open(&desktop, "Late", BLUE, (300, 200));
-    let _card = App::open_part(&desktop, jamb_control::CARD, BLUE, (300, 60));
+    let _card = App::open_part(&desktop, CARD, BLUE, (300, 60));
     desktop.press(&[J]);
     screen.wait(|event| *event == Event::Key(J, false));
     desktop.wait(|state| state.windows.len() == 2);

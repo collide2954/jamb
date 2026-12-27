@@ -45,6 +45,7 @@ use crate::control::Control;
 use crate::cursor::Cursors;
 use crate::frame::{Edge, Programs};
 use crate::idle::Idle;
+use crate::levels::Levels;
 use crate::lock::Lock;
 use crate::overlay::Overlay;
 use crate::settings::Settings;
@@ -86,6 +87,7 @@ pub struct Jamb {
     pub unread: Vec<Unread>,
     pub lock: Option<Lock>,
     pub idle: Idle,
+    pub levels: Levels,
     pub background: Background,
     /// The identity of the area that covers a locked session.
     pub cover: Id,
@@ -212,6 +214,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
     let programs = Programs::new(backend.renderer())?;
 
     let background = Background::new(&events.handle(), settings.picture.clone());
+    let levels = Levels::new(&events.handle())?;
 
     let mut jamb = Jamb {
         display: handle,
@@ -238,6 +241,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         unread: Vec::new(),
         lock: None,
         idle: Idle::new(),
+        levels,
         background,
         cover: Id::new(),
         shade: Id::new(),

@@ -1,6 +1,6 @@
 //! The windows of the apps and the bars.
 
-use jamb_control::{BAR_HEIGHT, CARD, LOCK, State};
+use jamb_control::{BAR_HEIGHT, CARD, LEVEL, LOCK, State};
 use jamb_desk::{Place, Rect, WindowId};
 use smithay::desktop::{
     PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType,
@@ -148,6 +148,7 @@ impl Jamb {
             actions: self.settings.actions(),
             panel: self.overlay.as_ref().and_then(Overlay::panel).cloned(),
             unread: self.unread.clone(),
+            level: self.levels.shown,
             locked: self.is_locked(),
             caps_lock: self.keyboard.modifier_state().caps_lock,
         };
@@ -182,9 +183,9 @@ impl Jamb {
             let window = self.bars.remove(index);
             self.adopt_lock_window(&window);
             self.commit_lock(surface);
-        } else if name == CARD {
+        } else if name == CARD || name == LEVEL {
             let window = self.bars.remove(index);
-            self.adopt_card(window);
+            self.adopt_card(window, name == LEVEL);
             self.commit_card(surface);
         } else if let Some(bar) = self.bars.get(index) {
             bar.on_commit();

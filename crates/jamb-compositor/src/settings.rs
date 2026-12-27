@@ -10,6 +10,8 @@ use jamb_desk::Direction;
 use serde::Deserialize;
 use smithay::input::keyboard::{Keysym, ModifiersState, xkb};
 
+use crate::levels::{Change, Turn};
+
 #[derive(Debug, Default)]
 pub struct Settings {
     pub scheme: Scheme,
@@ -129,6 +131,7 @@ pub enum Action {
     Send(u8),
     Open(List),
     Panel(Panel),
+    Level(Change),
     Lock,
     LogOut,
 }
@@ -142,9 +145,11 @@ pub enum List {
     Keys,
 }
 
-/// A key with Super. Shift is the only other modifier.
+/// A key with Super. Shift is the only other modifier. A key that has only one purpose, such as the one for the
+/// volume, needs no Super.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shortcut {
+    with_super: bool,
     shift: bool,
     key: Keysym,
 }
@@ -167,6 +172,12 @@ const KEYS: &[(&str, &str)] = &[
     ("Super+Right", "place right"),
     ("Super+Escape", "lock"),
     ("Super+Shift+Escape", "log out"),
+    ("XF86AudioRaiseVolume", "volume up"),
+    ("XF86AudioLowerVolume", "volume down"),
+    ("XF86AudioMute", "mute"),
+    ("XF86AudioMicMute", "mute microphone"),
+    ("XF86MonBrightnessUp", "brightness up"),
+    ("XF86MonBrightnessDown", "brightness down"),
 ];
 
 impl Settings {
@@ -226,11 +237,14 @@ impl Settings {
 
     /// Returns the action of a pressed key.
     pub fn action(&self, modifiers: ModifiersState, key: Keysym) -> Option<&Action> {
-        if !modifiers.logo || modifiers.ctrl || modifiers.alt {
-            return None;
-        }
-        let pressed = Shortcut { shift: modifiers.shift, key };
-        self.keys.iter().find(|(shortcut, _)| *shortcut == pressed).map(|(_, action)| action)
+        let find = |pressed: Shortcut| {
+            self.keys.iter().find(|(shortcut, _)| *shortcut == pressed).map(|(_, action)| action)
+        };
+        let with_super = modifiers.logo && !modifiers.ctrl && !modifiers.alt;
+        let shortcut = Shortcut { with_super, shift: modifiers.shift, key };
+        // The keys for the volume also work while the user holds another key, for example in a game.
+        let alone = Shortcut { with_super: false, shift: false, key };
+        with_super.then(|| find(shortcut)).flatten().or_else(|| find(alone))
     }
 
     /// The actions with at least one shortcut. The workspaces are at the end, because they are the longest group.
@@ -284,22 +298,43 @@ fn read<T: Default + for<'a> Deserialize<'a>>(path: &Path, problems: &mut Vec<St
 
 impl Shortcut {
     fn parse(text: &str) -> Option<Self> {
-        let rest = text.strip_prefix("Super+")?;
-        let (shift, name) = rest.strip_prefix("Shift+").map_or((false, rest), |name| (true, name));
+        let rest = text.strip_prefix("Super+");
+        let with_super = rest.is_some();
+        let rest = rest.unwrap_or(text);
+        let (shift, name) = match rest.strip_prefix("Shift+") {
+            Some(name) if with_super => (true, name),
+            _ => (false, rest),
+        };
         let mut letters = name.chars();
         let key = match (letters.next(), letters.next()) {
             (Some(letter), None) => Keysym::from_char(letter.to_ascii_lowercase()),
             _ => xkb::keysym_from_name(name, xkb::KEYSYM_CASE_INSENSITIVE),
         };
-        (key != Keysym::NoSymbol).then_some(Self { shift, key })
+        let valid = key != Keysym::NoSymbol && (with_super || has_one_purpose(key));
+        valid.then_some(Self { with_super, shift, key })
     }
+}
+
+/// Returns true for a key of X11 whose name starts with `XF86`. No app needs one of them for text.
+fn has_one_purpose(key: Keysym) -> bool {
+    key.raw() >> 16 == 0x1008
 }
 
 /// Writes the shortcut in the words of the interface, as `Super+Shift+Q`.
 impl fmt::Display for Shortcut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.shift { "Super+Shift+" } else { "Super+" })?;
+        f.write_str(match (self.with_super, self.shift) {
+            (true, true) => "Super+Shift+",
+            (true, false) => "Super+",
+            (false, _) => "",
+        })?;
         match self.key {
+            Keysym::XF86_AudioRaiseVolume => f.write_str("Volume up"),
+            Keysym::XF86_AudioLowerVolume => f.write_str("Volume down"),
+            Keysym::XF86_AudioMute => f.write_str("Mute"),
+            Keysym::XF86_AudioMicMute => f.write_str("Microphone mute"),
+            Keysym::XF86_MonBrightnessUp => f.write_str("Brightness up"),
+            Keysym::XF86_MonBrightnessDown => f.write_str("Brightness down"),
             Keysym::Return => f.write_str("Enter"),
             Keysym::Escape => f.write_str("Esc"),
             Keysym::space => f.write_str("Space"),
@@ -312,6 +347,11 @@ impl fmt::Display for Shortcut {
 }
 
 impl Action {
+    /// Returns true if the action also works on the lock screen.
+    pub const fn works_locked(&self) -> bool {
+        matches!(self, Self::Level(_))
+    }
+
     /// Returns the name of the action in the interface.
     fn name(&self) -> String {
         let name = match self {
@@ -332,6 +372,12 @@ impl Action {
             Self::Open(List::Windows) => "List the windows",
             Self::Open(List::Keys) => "List the keys",
             Self::Panel(Panel::Clock) => "List the notifications",
+            Self::Level(Change::Volume(Turn::Up)) => "Raise the volume",
+            Self::Level(Change::Volume(Turn::Down)) => "Lower the volume",
+            Self::Level(Change::Mute) => "Turn the sound off or on",
+            Self::Level(Change::MuteMicrophone) => "Turn the microphone off or on",
+            Self::Level(Change::Brightness(Turn::Up)) => "Make the screen brighter",
+            Self::Level(Change::Brightness(Turn::Down)) => "Make the screen darker",
             Self::Lock => "Lock the screen",
             Self::LogOut => "Log out",
         };
@@ -355,6 +401,12 @@ impl Action {
             ["windows"] => Self::Open(List::Windows),
             ["keys"] => Self::Open(List::Keys),
             ["notifications"] => Self::Panel(Panel::Clock),
+            ["volume", "up"] => Self::Level(Change::Volume(Turn::Up)),
+            ["volume", "down"] => Self::Level(Change::Volume(Turn::Down)),
+            ["mute"] => Self::Level(Change::Mute),
+            ["mute", "microphone"] => Self::Level(Change::MuteMicrophone),
+            ["brightness", "up"] => Self::Level(Change::Brightness(Turn::Up)),
+            ["brightness", "down"] => Self::Level(Change::Brightness(Turn::Down)),
             ["lock"] => Self::Lock,
             ["log", "out"] => Self::LogOut,
             _ => return None,
@@ -383,6 +435,12 @@ impl fmt::Display for Action {
             Self::Open(List::Windows) => f.write_str("windows"),
             Self::Open(List::Keys) => f.write_str("keys"),
             Self::Panel(Panel::Clock) => f.write_str("notifications"),
+            Self::Level(Change::Volume(Turn::Up)) => f.write_str("volume up"),
+            Self::Level(Change::Volume(Turn::Down)) => f.write_str("volume down"),
+            Self::Level(Change::Mute) => f.write_str("mute"),
+            Self::Level(Change::MuteMicrophone) => f.write_str("mute microphone"),
+            Self::Level(Change::Brightness(Turn::Up)) => f.write_str("brightness up"),
+            Self::Level(Change::Brightness(Turn::Down)) => f.write_str("brightness down"),
             Self::Lock => f.write_str("lock"),
             Self::LogOut => f.write_str("log out"),
         }
@@ -437,6 +495,31 @@ mod tests {
     }
 
     #[test]
+    fn a_key_for_the_volume_works_with_all_other_keys() {
+        let (settings, problems) = settings(
+            "[keys]\n\"Super+XF86AudioMute\" = \"lock\"\n\"XF86AudioPlay\" = \"run music\"",
+        );
+        assert_eq!(problems, [""; 0]);
+        let up = Some(&Action::Level(Change::Volume(Turn::Up)));
+        let shift = ModifiersState { shift: true, ..ModifiersState::default() };
+        let control = ModifiersState { ctrl: true, ..held(true) };
+        for modifiers in [ModifiersState::default(), shift, held(false), control] {
+            assert_eq!(settings.action(modifiers, Keysym::XF86_AudioRaiseVolume), up);
+        }
+        let mute = |modifiers| settings.action(modifiers, Keysym::XF86_AudioMute);
+        assert_eq!(mute(ModifiersState::default()), Some(&Action::Level(Change::Mute)));
+        assert_eq!(mute(held(false)), Some(&Action::Lock));
+        let play = settings.action(shift, Keysym::XF86_AudioPlay);
+        assert!(matches!(play, Some(Action::Run(_))));
+    }
+
+    #[test]
+    fn a_letter_needs_super() {
+        let (_, problems) = settings("[keys]\nQ = \"close\"\nReturn = \"close\"\nF1 = \"mute\"");
+        assert_eq!(problems.len(), 3, "{problems:?}");
+    }
+
+    #[test]
     fn the_user_can_replace_a_shortcut() {
         let (settings, problems) = settings("[keys]\n\"Super+Return\" = \"run foot\"");
         assert!(problems.is_empty(), "{problems:?}");
@@ -461,6 +544,8 @@ mod tests {
         assert_eq!(keys("log out"), "Super+Shift+Esc");
         assert_eq!(keys("launcher"), "Super+Space");
         assert_eq!(keys("send 9"), "Super+Shift+9");
+        assert_eq!(keys("volume up"), "Volume up");
+        assert_eq!(keys("mute microphone"), "Microphone mute");
         assert_eq!(actions.last().unwrap().name, "Move the window to workspace 9");
     }
 

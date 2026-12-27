@@ -10,6 +10,7 @@ mod frame;
 mod handlers;
 mod idle;
 mod input;
+mod levels;
 mod lock;
 mod login;
 mod overlay;

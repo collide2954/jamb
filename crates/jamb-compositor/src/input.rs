@@ -62,6 +62,9 @@ impl Jamb {
     }
 
     pub fn key(&mut self, code: Keycode, state: KeyState, time: u32) {
+        if state == KeyState::Released {
+            self.release_level_key(code);
+        }
         if self.keep_key(code, state, time) {
             return;
         }
@@ -81,12 +84,11 @@ impl Jamb {
             let terminal = key.modified_sym().raw().wrapping_sub(Keysym::XF86_Switch_VT_1.raw());
             let pressed = if terminal < 12 {
                 Some(Pressed::Terminal(i32::try_from(terminal).unwrap_or(0) + 1))
-            } else if jamb.is_locked() {
-                None
             } else {
                 let symbol = key.raw_latin_sym_or_raw_current_sym();
                 let action = symbol.and_then(|symbol| jamb.settings.action(*modifiers, symbol));
-                action.cloned().map(Pressed::Action)
+                let allowed = action.filter(|action| action.works_locked() || !jamb.is_locked());
+                allowed.cloned().map(Pressed::Action)
             };
             match pressed {
                 Some(pressed) => {
@@ -102,16 +104,25 @@ impl Jamb {
         }
         match result {
             Some(Pressed::Terminal(number)) => self.backend.switch_terminal(number),
-            Some(Pressed::Action(action)) => self.run(action),
+            Some(Pressed::Action(action)) => {
+                if let Action::Level(change) = action {
+                    self.hold_level_key(code, change);
+                }
+                self.run(action);
+            }
             Some(Pressed::Nothing) | None => {}
         }
     }
 
     pub fn run(&mut self, action: Action) {
-        if self.is_locked() {
+        if self.is_locked() && !action.works_locked() {
             return;
         }
         match action {
+            Action::Level(change) => {
+                self.change_level(change);
+                return;
+            }
             Action::Lock => {
                 self.lock(true);
                 return;

@@ -67,6 +67,8 @@ impl Desktop {
             // The program for the lock screen waits for the test, which opens its window.
             .env("JAMB_LOCK", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/lock.sh"))
             .env("JAMB_TEST", folder.path())
+            // A test must not change the volume of the computer.
+            .env("PATH", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/bin:/usr/bin:/bin"))
             .stdin(Stdio::null())
             .spawn()
             .unwrap();

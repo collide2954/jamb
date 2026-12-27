@@ -49,10 +49,12 @@ screen.
 Summary:        Wayland compositor of Jamb
 Requires:       adwaita-cursor-theme
 Requires:       mesa-dri-drivers
+# The keys for the volume use its program wpctl.
+Requires:       wireplumber
 
 %description compositor
 The compositor of Jamb draws the windows, and reads the keyboard and the
-pointer.
+pointer. It also changes the volume and the brightness of the screen.
 
 %package bar
 Summary:        Bar of Jamb
@@ -86,7 +88,8 @@ Requires:       adwaita-sans-fonts
 
 %description notifications
 The notifications of the apps appear as cards, and then in a list below the
-clock. The list also shows the month.
+clock. The list also shows the month. Another card shows the volume or the
+brightness after a key.
 
 %prep
 %autosetup -a1

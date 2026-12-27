@@ -4,12 +4,14 @@ use std::time::Duration;
 
 use iced::widget::{Space, button, column, container, row, space, stack, text, text_input};
 use iced::{Background, Border, Center, Element, Fill, Theme};
-use jamb_control::Unread;
-use jamb_look::{Colors, RADIUS, ROW_HEIGHT, SPACE, SPACE_GROUPS, SPACE_INSIDE, TEXT_SIZE};
+use jamb_control::{Level, Unread};
+use jamb_look::{
+    Colors, RADIUS, ROW_HEIGHT, SPACE, SPACE_GROUPS, SPACE_INSIDE, TEXT_SIZE, WINDOW_RADIUS,
+};
 use jamb_status::battery::Battery;
 use jamb_status::music::{Control, Music};
 use jamb_status::network::Network;
-use jamb_widgets::{BOLD, Icon, clock, cut, flat, icon, measure, paint};
+use jamb_widgets::{BOLD, Icon, clock, cut, flat, icon, level, measure, paint};
 
 use crate::field::Field;
 use crate::password::Refusal;
@@ -46,7 +48,9 @@ pub fn screen(lock: &Lock, colors: Colors) -> Element<'_, Message> {
         text(hint(lock.refusal.as_ref(), lock.state.caps_lock)),
     ]
     .align_x(Center);
+    // The level is above the other rows, so that they keep their places.
     let below = column![
+        lock.state.level.map(|level| level_card(level, colors)),
         notifications(&lock.state.unread),
         lock.music.as_ref().map(|music| player(music, colors)),
     ]
@@ -58,6 +62,13 @@ pub fn screen(lock: &Lock, colors: Colors) -> Element<'_, Message> {
         container(below).padding(SPACE_GROUPS).center_x(Fill).align_bottom(Fill),
     ]
     .into()
+}
+
+/// The card with a level. The compositor draws the edge of this card only around a window.
+fn level_card<'a>(level: Level, colors: Colors) -> Element<'a, Message> {
+    let border = Border::default().rounded(WINDOW_RADIUS).width(1).color(paint(colors.line));
+    let style = container::Style { border, ..paint(colors.surface).into() };
+    container(level::card(level, colors)).style(move |_| style).into()
 }
 
 fn field(lock: &Lock, colors: Colors) -> Element<'_, Message> {

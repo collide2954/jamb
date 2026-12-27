@@ -68,6 +68,8 @@ the toolbox. The account there has no password, so any text opens the lock scree
 | Super+Shift+1 to Super+Shift+9 | Move the window to a workspace |
 | Super+Esc | Lock the screen |
 | Super+Shift+Esc | Log out |
+| Volume and brightness keys | Change the level by 5%, also on the lock screen |
+| Mute keys | Turn the sound or the microphone off or on, also on the lock screen |
 
 Each action in the launcher shows its keys. The file `~/.config/jamb/compositor.toml` changes the keys, the scale and the touchpad. It also has the minutes without input until each of these steps, and 0 turns a step off:
 

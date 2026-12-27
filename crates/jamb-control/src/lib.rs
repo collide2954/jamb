@@ -30,6 +30,9 @@ pub const PANEL: &str = "jamb-panel";
 /// The app ID of a card with a notification.
 pub const CARD: &str = "jamb-card";
 
+/// The app ID of the card with a level.
+pub const LEVEL: &str = "jamb-level";
+
 /// The app ID of the lock screen. The title of its window is the name of the output.
 pub const LOCK: &str = "jamb-lock";
 
@@ -64,8 +67,28 @@ pub struct State {
     pub panel: Option<OpenPanel>,
     /// The apps with notifications that the user has not seen in the list.
     pub unread: Vec<Unread>,
+    /// The level that a key has changed a moment ago.
+    pub level: Option<Level>,
     pub locked: bool,
     pub caps_lock: bool,
+}
+
+/// The volume of the sound or of the microphone, or the brightness of the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Level {
+    pub of: Device,
+    /// A volume can be above 100.
+    pub percent: u8,
+    /// The sound or the microphone is off, and the level is the one that comes back.
+    pub muted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Device {
+    Sound,
+    Microphone,
+    Screen,
 }
 
 /// The number of new notifications of an app.
@@ -233,6 +256,7 @@ mod tests {
             }],
             panel: Some(OpenPanel { panel: Panel::Clock, output: "eDP-1".into() }),
             unread: vec![Unread { app: "Mail".into(), count: 2 }],
+            level: Some(Level { of: Device::Sound, percent: 45, muted: false }),
             locked: false,
             caps_lock: false,
         }

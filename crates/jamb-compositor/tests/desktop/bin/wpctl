@@ -1,0 +1,19 @@
+#!/bin/sh
+# Takes the place of wpctl. The volumes are in files of the test, and each of them starts at 0.42.
+set -e
+case $2 in
+  @DEFAULT_AUDIO_SINK@) file=$JAMB_TEST/sound ;;
+  @DEFAULT_AUDIO_SOURCE@) file=$JAMB_TEST/microphone ;;
+  *) exit 3 ;;
+esac
+level=42 muted=
+[ ! -e "$file" ] || read -r level muted <"$file"
+case $1 in
+  get-volume) printf 'Volume: %d.%02d%s\n' $((level / 100)) $((level % 100)) "${muted:+ [MUTED]}" ;;
+  set-volume) echo "${3%\%} $muted" >"$file" ;;
+  set-mute)
+    if [ "$3" = 0 ] || [ -n "$muted" ]; then muted=; else muted=muted; fi
+    echo "$level $muted" >"$file"
+    ;;
+  *) exit 1 ;;
+esac

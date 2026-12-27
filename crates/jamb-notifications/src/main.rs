@@ -1,6 +1,7 @@
 //! The notifications of Jamb and the panel of the clock.
 //!
-//! The program always runs. It shows a card for each new notification, and the panel when the compositor opens it.
+//! The program always runs. It shows a card for each new notification, the panel when the compositor opens it, and a
+//! card with the volume or the brightness after a key.
 
 mod month;
 mod service;
@@ -17,10 +18,10 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::window::settings::PlatformSpecific;
 use iced::{Element, Event, Size, Task, Theme, event, theme, window};
-use jamb_control::{CARD, Command, OpenPanel, PANEL, Panel, Sender, State, Unread};
+use jamb_control::{CARD, Command, LEVEL, Level, OpenPanel, PANEL, Panel, Sender, State, Unread};
 use jamb_look::{Colors, colors};
 use jamb_widgets::clock::now;
-use jamb_widgets::paint;
+use jamb_widgets::{level, paint};
 use jiff::ToSpan;
 use jiff::civil::{Date, DateTime, Weekday};
 use zbus::Connection;
@@ -40,6 +41,8 @@ struct Notifications {
     now: DateTime,
     cards: Vec<Card>,
     list: Option<List>,
+    /// The window with a level.
+    level: Option<(window::Id, Level)>,
     /// The number of the last timer.
     timers: u64,
     /// The unread notifications that the compositor knows.
@@ -141,9 +144,9 @@ fn shortcut(event: Event, _status: event::Status, window: window::Id) -> Option<
 }
 
 /// Opens a window for a component that the compositor recognizes by its app ID.
-fn open(app_id: &str, height: f32) -> (window::Id, Task<Message>) {
+fn open(app_id: &str, size: Size) -> (window::Id, Task<Message>) {
     let (id, open) = window::open(window::Settings {
-        size: Size::new(WIDTH, height),
+        size,
         decorations: false,
         exit_on_close_request: false,
         platform_specific: PlatformSpecific {
@@ -170,6 +173,7 @@ impl Notifications {
             now: now(),
             cards: Vec::new(),
             list: None,
+            level: None,
             timers: 0,
             reported: None,
         };
@@ -195,6 +199,9 @@ impl Notifications {
         if let Some(list) = self.list.as_ref().filter(|list| list.window == window) {
             return view::list(list, self.now, colors);
         }
+        if let Some((_, level)) = self.level.filter(|(shown, _)| *shown == window) {
+            return level::card(level, colors);
+        }
         let card = self.cards.iter().find(|card| card.window == window);
         card.map_or_else(|| iced::widget::space().into(), |card| view::card(&card.entry, colors))
     }
@@ -203,7 +210,7 @@ impl Notifications {
         match message {
             Message::State(state) => {
                 self.state = state;
-                self.follow_panel()
+                Task::batch([self.follow_level(), self.follow_panel()])
             }
             Message::End => iced::exit(),
             Message::Call(Call::Add { id, request }) => {
@@ -378,7 +385,8 @@ impl Notifications {
         let open = place.map(|place| {
             self.now = now();
             let entries = self.entries();
-            let (window, open) = open(PANEL, view::list_height(&entries));
+            let size = Size::new(WIDTH, view::list_height(&entries));
+            let (window, open) = open(PANEL, size);
             self.list = Some(List {
                 window,
                 place,
@@ -392,6 +400,25 @@ impl Notifications {
         });
         let windows = self.follow_store(signals);
         Task::batch(close.into_iter().chain(open).chain([windows]))
+    }
+
+    /// Shows the level that a key has changed. The lock screen does this itself.
+    fn follow_level(&mut self) -> Task<Message> {
+        let level = self.state.level.filter(|_| !self.state.locked);
+        match (&mut self.level, level) {
+            (Some((_, shown)), Some(level)) => *shown = level,
+            (None, Some(level)) => {
+                let (window, open) = open(LEVEL, level::SIZE);
+                self.level = Some((window, level));
+                return open;
+            }
+            (shown, None) => {
+                if let Some((window, _)) = shown.take() {
+                    return window::close(window);
+                }
+            }
+        }
+        Task::none()
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -422,7 +449,7 @@ impl Notifications {
                 }
                 card.entry = entry;
             } else {
-                let (window, open) = open(CARD, entry.height);
+                let (window, open) = open(CARD, Size::new(WIDTH, entry.height));
                 self.cards.push(Card { window, entry, timer: 0 });
                 tasks.push(open);
             }
