@@ -9,6 +9,7 @@ use desktop::{BLUE, Desktop, GREEN, RED};
 use jamb_control::Command;
 
 const ESCAPE: u32 = 1;
+const CAPS_LOCK: u32 = 58;
 const DIGIT_1: u32 = 2;
 const DIGIT_2: u32 = 3;
 const Q: u32 = 16;
@@ -600,8 +601,9 @@ fn a_panel_closes_after_a_click_beside_it_but_not_on_the_bar() {
 fn a_command_that_leaves_the_panel_closes_it() {
     let (mut desktop, _app, mut panel) = with_panel();
     let id = desktop.wait(|_| true).windows[0].id;
-    desktop.send(&Command::Unread { count: 3 });
-    assert!(desktop.wait(|state| state.unread == 3).panel.is_some());
+    let mail = jamb_control::Unread { app: "Mail".into(), count: 3 };
+    desktop.send(&Command::Unread { apps: vec![mail.clone()] });
+    assert!(desktop.wait(|state| state.unread == [mail.clone()]).panel.is_some());
     desktop.send(&Command::Focus { id });
     panel.wait(|event| *event == Event::Close);
     desktop.wait(|state| state.panel.is_none());
@@ -688,6 +690,12 @@ fn a_locked_session_shows_only_the_lock_screen() {
     desktop.pointer(100, 100);
     desktop.click(BUTTON_LEFT);
     screen.wait(|event| *event == Event::Button(BUTTON_LEFT, false));
+
+    // The lock screen can warn about Caps Lock.
+    desktop.press(&[CAPS_LOCK]);
+    desktop.wait(|state| state.caps_lock);
+    desktop.press(&[CAPS_LOCK]);
+    desktop.wait(|state| !state.caps_lock);
 
     desktop.end_lock_screen("unlock\n");
     desktop.wait(|state| !state.locked);

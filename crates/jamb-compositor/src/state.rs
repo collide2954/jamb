@@ -7,7 +7,7 @@ use std::time::Duration;
 use std::{env, fs, mem};
 
 use anyhow::{Context, Result};
-use jamb_control::BAR_HEIGHT;
+use jamb_control::{BAR_HEIGHT, Unread};
 use jamb_desk::{Desk, Rect, WindowId};
 use smithay::backend::renderer::element::Id;
 use smithay::desktop::{PopupGrab, PopupManager, Space, Window};
@@ -79,8 +79,8 @@ pub struct Jamb {
     pub overlay: Option<Overlay>,
     /// The number of overlays that this session has opened.
     pub overlays: u64,
-    /// The number of notifications that the user has not seen in the list.
-    pub unread: u32,
+    /// The apps with notifications that the user has not seen in the list.
+    pub unread: Vec<Unread>,
     pub lock: Option<Lock>,
     /// The identity of the area that covers a locked session.
     pub cover: Id,
@@ -224,7 +224,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         cards: Vec::new(),
         overlay: None,
         overlays: 0,
-        unread: 0,
+        unread: Vec::new(),
         lock: None,
         cover: Id::new(),
         locks: 0,

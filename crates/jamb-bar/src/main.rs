@@ -1,19 +1,16 @@
 //! The bar of Jamb at the top of each screen.
 
-mod clock;
 mod model;
-
-use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
 use iced::futures::channel::mpsc::UnboundedReceiver;
 use iced::widget::text::Wrapping;
 use iced::widget::{Space, button, column, container, mouse_area, responsive, row, space, text};
-use iced::window::settings::PlatformSpecific;
 use iced::{Alignment, Element, Fill, Size, Task, Theme, theme, window};
 use jamb_control::{BAR_HEIGHT, Command, Panel, Sender, State, Window};
 use jamb_look::{Colors, SPACE, SPACE_INSIDE, TEXT_SIZE, colors};
-use jamb_widgets::{Icon, cut, flat, icon, measure, paint};
+use jamb_widgets::outputs::Windows;
+use jamb_widgets::{Icon, clock, cut, flat, icon, measure, paint};
 
 /// The height of the bar above its line.
 #[expect(clippy::cast_precision_loss, reason = "The height is a small number")]
@@ -24,8 +21,7 @@ struct Bar {
     sender: Sender,
     state: State,
     clock: String,
-    /// The window of each bar and the name of its output.
-    bars: BTreeMap<window::Id, String>,
+    bars: Windows,
 }
 
 #[derive(Clone, Debug)]
@@ -57,14 +53,18 @@ fn main() -> Result<()> {
 
 impl Bar {
     fn new(sender: Sender, states: UnboundedReceiver<Message>) -> (Self, Task<Message>) {
-        let bar =
-            Self { sender, state: State::default(), clock: clock::now(), bars: BTreeMap::new() };
+        let bar = Self {
+            sender,
+            state: State::default(),
+            clock: model::time(clock::now()),
+            bars: Windows::new("jamb-bar", Size::new(1280.0, HEIGHT + 1.0)),
+        };
         let minutes = Task::run(clock::minutes(), |()| Message::Minute);
         (bar, Task::batch([Task::stream(states), minutes]))
     }
 
     fn title(&self, bar: window::Id) -> String {
-        self.bars.get(&bar).cloned().unwrap_or_default()
+        self.bars.title(bar)
     }
 
     fn colors(&self) -> Colors {
@@ -80,11 +80,11 @@ impl Bar {
         match message {
             Message::State(state) => {
                 self.state = state;
-                self.follow_outputs()
+                self.bars.follow(&self.state).map(|_| Message::Opened)
             }
             Message::End => iced::exit(),
             Message::Minute => {
-                self.clock = clock::now();
+                self.clock = model::time(clock::now());
                 Task::none()
             }
             Message::Send(command) => {
@@ -98,39 +98,14 @@ impl Bar {
         }
     }
 
-    /// Opens a bar on each new output, and closes the bars of the disconnected ones.
-    fn follow_outputs(&mut self) -> Task<Message> {
-        let (missing, extra) = model::difference(&self.state, &self.bars);
-        let mut tasks = Vec::new();
-        for output in missing {
-            let (id, open) = window::open(window::Settings {
-                size: Size::new(1280.0, HEIGHT + 1.0),
-                decorations: false,
-                exit_on_close_request: false,
-                platform_specific: PlatformSpecific {
-                    application_id: "jamb-bar".into(),
-                    ..PlatformSpecific::default()
-                },
-                ..window::Settings::default()
-            });
-            self.bars.insert(id, output);
-            tasks.push(open.map(|_| Message::Opened));
-        }
-        for id in extra {
-            self.bars.remove(&id);
-            tasks.push(window::close(id));
-        }
-        Task::batch(tasks)
-    }
-
     fn view(&self, bar: window::Id) -> Element<'_, Message> {
-        let Some(output) = self.bars.get(&bar) else {
+        let Some(output) = self.bars.output(bar) else {
             return space().into();
         };
         let colors = self.colors();
         let shown = model::shown(&self.state, output);
         let workspaces = model::workspaces(&self.state).into_iter().map(|workspace| {
-            let command = Command::Show { output: output.clone(), workspace };
+            let command = Command::Show { output: output.to_owned(), workspace };
             let number = text(workspace.to_string()).width(HEIGHT).align_x(Alignment::Center);
             item(number.into(), colors, shown == Some(workspace))
                 .on_press(Message::Send(command))
@@ -151,10 +126,9 @@ impl Bar {
 
     /// The clock with the number of new notifications. A click opens or closes its panel.
     fn clock(&self, output: &str) -> Element<'_, Message> {
-        let new = (self.state.unread > 0).then(|| {
-            row![icon(Icon::Bell), text(self.state.unread)]
-                .spacing(SPACE_INSIDE)
-                .align_y(Alignment::Center)
+        let unread = model::unread(&self.state);
+        let new = (unread > 0).then(|| {
+            row![icon(Icon::Bell), text(unread)].spacing(SPACE_INSIDE).align_y(Alignment::Center)
         });
         let content = row![new, text(&self.clock)].spacing(SPACE).align_y(Alignment::Center);
         let command = Command::Panel { panel: Panel::Clock, output: output.to_owned() };

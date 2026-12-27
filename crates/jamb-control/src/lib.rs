@@ -62,9 +62,18 @@ pub struct State {
     pub recent: Vec<u64>,
     pub actions: Vec<Action>,
     pub panel: Option<OpenPanel>,
-    /// The number of notifications that the user has not seen in the list.
-    pub unread: u32,
+    /// The apps with notifications that the user has not seen in the list.
+    pub unread: Vec<Unread>,
     pub locked: bool,
+    pub caps_lock: bool,
+}
+
+/// The number of new notifications of an app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unread {
+    /// The name of the app.
+    pub app: String,
+    pub count: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,9 +133,9 @@ pub enum Command {
         panel: Panel,
         output: String,
     },
-    /// Reports the number of notifications that the user has not seen in the list.
+    /// Reports the apps with notifications that the user has not seen in the list.
     Unread {
-        count: u32,
+        apps: Vec<Unread>,
     },
     /// Presses or releases a key by its Linux input code. Only the headless compositor accepts it.
     Key {
@@ -223,8 +232,9 @@ mod tests {
                 keys: vec!["Super+Q".into()],
             }],
             panel: Some(OpenPanel { panel: Panel::Clock, output: "eDP-1".into() }),
-            unread: 2,
+            unread: vec![Unread { app: "Mail".into(), count: 2 }],
             locked: false,
+            caps_lock: false,
         }
     }
 

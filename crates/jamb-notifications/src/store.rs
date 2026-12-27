@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use jamb_control::Unread;
 use jiff::civil::DateTime;
 
 /// The highest number of cards on the screen.
@@ -93,8 +94,16 @@ impl Store {
         &self.cards
     }
 
-    pub fn unread(&self) -> u32 {
-        u32::try_from(self.unread.len()).unwrap_or(u32::MAX)
+    /// Counts the notifications that the user has not seen, for each app. The app of the newest one comes first.
+    pub fn unread(&self) -> Vec<Unread> {
+        let mut apps: Vec<Unread> = Vec::new();
+        for notification in self.all.iter().filter(|other| self.unread.contains(&other.id)) {
+            match apps.iter_mut().find(|other| other.app == notification.app) {
+                Some(app) => app.count += 1,
+                None => apps.push(Unread { app: notification.app.clone(), count: 1 }),
+            }
+        }
+        apps
     }
 
     pub fn get(&self, id: u32) -> Option<&Notification> {
@@ -279,6 +288,10 @@ mod tests {
 
     use super::*;
 
+    fn count(store: &Store) -> u32 {
+        store.unread().iter().map(|app| app.count).sum()
+    }
+
     fn time() -> DateTime {
         "2026-12-27T14:32:00".parse().unwrap()
     }
@@ -302,7 +315,7 @@ mod tests {
     #[test]
     fn a_card_ends_and_its_notification_stays_in_the_list() {
         let mut store = with(2);
-        assert_eq!((store.cards(), store.unread()), (&[1, 2][..], 2));
+        assert_eq!((store.cards(), count(&store)), (&[1, 2][..], 2));
         assert_eq!(store.end_card(1), None);
         assert_eq!((store.cards(), listed(&store)), (&[2][..], vec![2, 1]));
     }
@@ -336,14 +349,14 @@ mod tests {
         let mut store = with(2);
         store.add(1, request("new"), time());
         assert_eq!((store.cards(), listed(&store)), (&[1, 2][..], vec![1, 2]));
-        assert_eq!((store.get(1).unwrap().title.as_str(), store.unread()), ("new", 2));
+        assert_eq!((store.get(1).unwrap().title.as_str(), count(&store)), ("new", 2));
     }
 
     #[test]
     fn a_transient_notification_ends_with_its_card() {
         let mut store = Store::default();
         store.add(1, Request { transient: true, ..request("Volume") }, time());
-        assert_eq!((listed(&store), store.unread()), (vec![], 0));
+        assert_eq!((listed(&store), count(&store)), (vec![], 0));
         assert_eq!(store.end_card(1), Some(Signal::Closed { id: 1, reason: Reason::Expired }));
         assert_eq!(store.get(1), None);
     }
@@ -352,14 +365,14 @@ mod tests {
     fn an_open_list_replaces_the_cards() {
         let mut store = with(2);
         assert_eq!(store.set_list_open(true), []);
-        assert_eq!((store.cards(), store.unread()), (&[][..], 0));
+        assert_eq!((store.cards(), count(&store)), (&[][..], 0));
         store.add(3, request("new"), time());
-        assert_eq!((store.cards(), store.unread(), listed(&store)), (&[][..], 0, vec![3, 2, 1]));
+        assert_eq!((store.cards(), count(&store), listed(&store)), (&[][..], 0, vec![3, 2, 1]));
         store.add(4, Request { transient: true, ..request("Volume") }, time());
         assert_eq!(store.cards(), [4]);
         store.set_list_open(false);
         store.add(5, request("later"), time());
-        assert_eq!((store.cards(), store.unread()), (&[4, 5][..], 1));
+        assert_eq!((store.cards(), count(&store)), (&[4, 5][..], 1));
     }
 
     #[test]
@@ -385,7 +398,7 @@ mod tests {
     fn clear_empties_the_list_and_tells_the_apps() {
         let mut store = with(3);
         assert_eq!(store.clear().len(), 3);
-        assert_eq!((listed(&store), store.cards(), store.unread()), (vec![], &[][..], 0));
+        assert_eq!((listed(&store), store.cards(), count(&store)), (vec![], &[][..], 0));
     }
 
     #[test]

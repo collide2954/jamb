@@ -21,6 +21,7 @@ ExclusiveArch:  x86_64
 
 BuildRequires:  cargo-rpm-macros >= 26
 BuildRequires:  gcc
+BuildRequires:  pam-devel
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  pkgconfig(egl)
 BuildRequires:  pkgconfig(gbm)
@@ -33,6 +34,7 @@ BuildRequires:  pkgconfig(xkbcommon)
 Requires:       jamb-bar = %{version}-%{release}
 Requires:       jamb-compositor = %{version}-%{release}
 Requires:       jamb-launcher = %{version}-%{release}
+Requires:       jamb-lock = %{version}-%{release}
 Requires:       jamb-notifications = %{version}-%{release}
 Requires:       dbus-tools
 Recommends:     ptyxis
@@ -68,6 +70,16 @@ Requires:       adwaita-sans-fonts
 The launcher finds windows, apps and actions of the desktop by their names, and
 shows the keys of each action.
 
+%package lock
+Summary:        Lock screen of Jamb
+Requires:       adwaita-sans-fonts
+Requires:       pam
+
+%description lock
+The lock screen hides the session until the user types the right password. It
+also shows the time, the battery, the network, the music and the number of new
+notifications.
+
 %package notifications
 Summary:        Notifications of Jamb
 Requires:       adwaita-sans-fonts
@@ -92,6 +104,8 @@ cp -p third-party/lucide/LICENSE LICENSE.lucide
 install -Dpm 0755 target/rpm/jamb-compositor %{buildroot}%{_bindir}/jamb-compositor
 install -Dpm 0755 target/rpm/jamb-bar %{buildroot}%{_libexecdir}/jamb-bar
 install -Dpm 0755 target/rpm/jamb-launcher %{buildroot}%{_libexecdir}/jamb-launcher
+install -Dpm 0755 target/rpm/jamb-lock %{buildroot}%{_libexecdir}/jamb-lock
+install -Dpm 0644 data/jamb-lock.pam %{buildroot}%{_pam_vendordir}/jamb-lock
 install -Dpm 0755 target/rpm/jamb-notifications %{buildroot}%{_libexecdir}/jamb-notifications
 install -Dpm 0755 data/jamb-session %{buildroot}%{_bindir}/jamb-session
 install -Dpm 0644 data/jamb.desktop -t %{buildroot}%{_datadir}/wayland-sessions
@@ -105,6 +119,7 @@ grep -qx 'Exec=%{_bindir}/jamb-session' %{buildroot}%{_datadir}/wayland-sessions
 nm --demangle %{buildroot}%{_bindir}/jamb-compositor | grep -q ' jamb_compositor::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-bar | grep -q ' jamb_bar::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-launcher | grep -q ' jamb_launcher::main$'
+nm --demangle %{buildroot}%{_libexecdir}/jamb-lock | grep -q ' jamb_lock::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-notifications | grep -q ' jamb_notifications::main$'
 
 %files
@@ -135,6 +150,15 @@ nm --demangle %{buildroot}%{_libexecdir}/jamb-notifications | grep -q ' jamb_not
 %license cargo-vendor.txt
 %license LICENSE.iced
 %{_libexecdir}/jamb-launcher
+
+%files lock
+%license LICENSE
+%license LICENSE.dependencies
+%license cargo-vendor.txt
+%license LICENSE.iced
+%license LICENSE.lucide
+%{_libexecdir}/jamb-lock
+%{_pam_vendordir}/jamb-lock
 
 %files notifications
 %license LICENSE

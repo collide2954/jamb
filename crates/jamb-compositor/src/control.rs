@@ -152,8 +152,8 @@ impl Jamb {
                 self.desk.activate_output(&output);
                 self.toggle_overlay(Kind::Panel(OpenPanel { panel, output }));
             }
-            Command::Unread { count } => {
-                self.unread = count;
+            Command::Unread { apps } => {
+                self.unread = apps;
                 self.report();
             }
             Command::Key { code, pressed } => {

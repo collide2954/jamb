@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The Jamb Authors <jamb@localhost>
+Date: Sun, 27 Dec 2026 15:44:13 -0600
+Subject: [PATCH] Keep the opacity of a software window on Wayland
+
+A window with a transparent background was opaque, because the format of its
+buffer has no opacity. The renderer writes the opacity of each pixel already,
+and winit tells the compositor which windows are opaque.
+
+diff --git a/softbuffer/src/backends/wayland/buffer.rs b/softbuffer/src/backends/wayland/buffer.rs
+index 49e641f..81e8655 100644
+--- a/softbuffer/src/backends/wayland/buffer.rs
++++ b/softbuffer/src/backends/wayland/buffer.rs
+@@ -99,7 +99,7 @@ impl WaylandBuffer {
+             width,
+             height,
+             width * 4,
+-            wl_shm::Format::Xrgb8888,
++            wl_shm::Format::Argb8888,
+             qh,
+             released.clone(),
+         );
+@@ -139,7 +139,7 @@ impl WaylandBuffer {
+                 width,
+                 height,
+                 width * 4,
+-                wl_shm::Format::Xrgb8888,
++                wl_shm::Format::Argb8888,
+                 &self.qh,
+                 self.released.clone(),
+             );

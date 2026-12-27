@@ -12,13 +12,14 @@ use rustix::time::{Timespec, clock_gettime};
 
 const MINUTE: i64 = 60;
 
-/// Returns the present time as in `Sun, Dec 27 14:32`.
-pub fn now() -> String {
-    text(TimeZone::system().to_datetime(Timestamp::now()))
+/// Returns the present time of this place.
+pub fn now() -> DateTime {
+    TimeZone::system().to_datetime(Timestamp::now())
 }
 
-fn text(time: DateTime) -> String {
-    strtime::format("%a, %b %-d %H:%M", time).unwrap_or_default()
+/// Writes a time in a format of `strftime`.
+pub fn text(time: DateTime, format: &str) -> String {
+    strtime::format(format, time).unwrap_or_default()
 }
 
 /// Returns a stream with one item at the start of each minute.
@@ -45,16 +46,6 @@ const fn next_minute(seconds: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_time_has_the_day_and_the_date() {
-        for (time, expected) in [
-            ("2026-12-27T14:32:59", "Sun, Dec 27 14:32"),
-            ("2027-01-01T09:05:00", "Fri, Jan 1 09:05"),
-        ] {
-            assert_eq!(text(time.parse().unwrap()), expected);
-        }
-    }
 
     #[test]
     fn the_next_minute_is_always_later() {

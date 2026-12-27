@@ -1,8 +1,18 @@
 //! The content of the bar, without any widgets.
 
-use std::collections::BTreeMap;
-
 use jamb_control::{Panel, State, Window};
+use jamb_widgets::clock;
+use jiff::civil::DateTime;
+
+/// Returns a time as in `Sun, Dec 27 14:32`.
+pub fn time(time: DateTime) -> String {
+    clock::text(time, "%a, %b %-d %H:%M")
+}
+
+/// Returns the number of all new notifications.
+pub fn unread(state: &State) -> u32 {
+    state.unread.iter().map(|app| app.count).fold(0, u32::saturating_add)
+}
 
 /// Returns true if a panel is open on this output.
 pub fn shows_panel(state: &State, panel: Panel, output: &str) -> bool {
@@ -50,19 +60,9 @@ pub fn name_width(count: usize, available: f32) -> f32 {
     share.min(WIDEST).floor()
 }
 
-/// Compares the outputs with the bars. Returns the outputs without a bar and the bars without an output.
-pub fn difference<Id: Copy>(state: &State, bars: &BTreeMap<Id, String>) -> (Vec<String>, Vec<Id>) {
-    let missing = state.outputs.iter().map(|output| &output.name);
-    let missing = missing.filter(|name| !bars.values().any(|bar| bar == *name)).cloned();
-    let extra =
-        bars.iter().filter(|(_, bar)| !state.outputs.iter().any(|output| output.name == **bar));
-    (missing.collect(), extra.map(|(id, _)| *id).collect())
-}
-
 #[cfg(test)]
 mod tests {
-    use jamb_control::OpenPanel;
-    use jamb_control::Output;
+    use jamb_control::{OpenPanel, Output, Unread};
 
     use super::*;
 
@@ -87,6 +87,23 @@ mod tests {
             windows: vec![window(1, 3, "one"), window(2, 7, "two"), window(3, 3, "three")],
             ..State::default()
         }
+    }
+
+    #[test]
+    fn the_time_has_the_day_and_the_date() {
+        for (text, expected) in [
+            ("2026-12-27T14:32:59", "Sun, Dec 27 14:32"),
+            ("2027-01-01T09:05:00", "Fri, Jan 1 09:05"),
+        ] {
+            assert_eq!(time(text.parse().unwrap()), expected);
+        }
+    }
+
+    #[test]
+    fn the_bell_counts_the_notifications_of_all_apps() {
+        let app = |name: &str, count| Unread { app: name.into(), count };
+        let state = State { unread: vec![app("Mail", 2), app("Chat", 5)], ..State::default() };
+        assert_eq!((unread(&state), unread(&State::default())), (7, 0));
     }
 
     #[test]
@@ -117,12 +134,6 @@ mod tests {
         for (count, expected) in [(0, WIDEST), (1, WIDEST), (4, WIDEST), (10, 100.0)] {
             assert!((name_width(count, 1000.0) - expected).abs() < f32::EPSILON, "{count}");
         }
-    }
-
-    #[test]
-    fn each_screen_gets_one_bar() {
-        let bars = BTreeMap::from([(1, "eDP-1".to_owned()), (2, "HDMI-1".to_owned())]);
-        assert_eq!(difference(&state(), &bars), (vec!["DP-1".to_owned()], vec![2]));
     }
 
     #[test]

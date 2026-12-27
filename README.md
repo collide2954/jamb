@@ -17,7 +17,9 @@ permits forks.
 | `jamb-widgets` | The parts in iced that the components share |
 | `jamb-compositor` | The compositor on Smithay |
 | `jamb-bar` | The bar with the workspaces, the window names and the clock |
+| `jamb-status` | The battery, the network and the music for the bar and the lock screen |
 | `jamb-launcher` | The launcher, the window list and the key list |
+| `jamb-lock` | The lock screen, which checks the password with PAM |
 | `jamb-notifications` | The cards with notifications, and the panel of the clock with the month and the list |
 
 `third-party/iced` has the changed crates of iced, with a patch and a reason for each change.
@@ -48,6 +50,7 @@ podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 | Super+arrow keys | Place the window in a half, a third or a quarter, or maximize it |
 | Super+1 to Super+9 | Show a workspace |
 | Super+Shift+1 to Super+Shift+9 | Move the window to a workspace |
+| Super+Esc | Lock the screen |
 | Super+Shift+Esc | Log out |
 
 Each action in the launcher shows its keys. The file `~/.config/jamb/compositor.toml` changes the keys, the scale and the touchpad.

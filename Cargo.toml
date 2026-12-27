@@ -13,16 +13,19 @@ repository = "https://github.com/collide2954/jamb"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
+futures = { version = "0.3.34", default-features = false, features = ["std"] }
 iced = { version = "0.14.0", default-features = false, features = ["advanced", "advanced-shaping", "thread-pool", "tiny-skia", "wayland"] }
 jamb-control = { path = "crates/jamb-control" }
 jamb-desk = { path = "crates/jamb-desk" }
 jamb-look = { path = "crates/jamb-look" }
+jamb-status = { path = "crates/jamb-status" }
 jamb-widgets = { path = "crates/jamb-widgets" }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 lucide-icons = "1.96.0"
+nonstick = "0.1.2"
 png = "0.18.1"
 proptest = "1.12.0"
-rustix = { version = "1.1.2", features = ["event", "thread", "time"] }
+rustix = { version = "1.1.2", features = ["event", "process", "thread", "time"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 smithay = { version = "0.7.1", default-features = false, features = [
@@ -42,6 +45,7 @@ tempfile = "3.27.0"
 toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["env-filter", "fmt", "std"] }
+uzers = { version = "0.12.2", default-features = false }
 wayland-client = "0.31.11"
 wayland-protocols = { version = "0.32.9", features = ["client", "unstable"] }
 xcursor = "0.3.12"
@@ -52,6 +56,7 @@ zbus = { version = "6.9.0", default-features = false, features = ["default-rt", 
 cosmic-text = { path = "third-party/iced/cosmic-text" }
 iced_tiny_skia = { path = "third-party/iced/iced_tiny_skia" }
 iced_winit = { path = "third-party/iced/iced_winit" }
+softbuffer = { path = "third-party/iced/softbuffer" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

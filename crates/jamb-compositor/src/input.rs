@@ -63,6 +63,7 @@ impl Jamb {
             return;
         }
         let keyboard = self.keyboard.clone();
+        let caps_lock = keyboard.modifier_state().caps_lock;
         let serial = SERIAL_COUNTER.next_serial();
         let result = keyboard.input(self, code, state, serial, time, |jamb, modifiers, key| {
             if state == KeyState::Released {
@@ -92,6 +93,10 @@ impl Jamb {
                 None => FilterResult::Forward,
             }
         });
+        // The lock screen tells the user about this key.
+        if keyboard.modifier_state().caps_lock != caps_lock {
+            self.report();
+        }
         match result {
             Some(Pressed::Terminal(number)) => self.backend.switch_terminal(number),
             Some(Pressed::Action(action)) => self.run(action),

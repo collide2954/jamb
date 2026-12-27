@@ -17,12 +17,12 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::window::settings::PlatformSpecific;
 use iced::{Element, Event, Size, Task, Theme, event, theme, window};
-use jamb_control::{CARD, Command, OpenPanel, PANEL, Panel, Sender, State};
+use jamb_control::{CARD, Command, OpenPanel, PANEL, Panel, Sender, State, Unread};
 use jamb_look::{Colors, colors};
+use jamb_widgets::clock::now;
 use jamb_widgets::paint;
+use jiff::ToSpan;
 use jiff::civil::{Date, DateTime, Weekday};
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan};
 use zbus::Connection;
 
 use crate::service::Call;
@@ -43,7 +43,7 @@ struct Notifications {
     /// The number of the last timer.
     timers: u64,
     /// The unread notifications that the compositor knows.
-    reported: Option<u32>,
+    reported: Option<Vec<Unread>>,
 }
 
 /// A window with a notification.
@@ -120,10 +120,6 @@ fn main() -> Result<()> {
         .subscription(|_| event::listen_with(shortcut))
         .run()?;
     Ok(())
-}
-
-fn now() -> DateTime {
-    TimeZone::system().to_datetime(Timestamp::now())
 }
 
 fn shortcut(event: Event, _status: event::Status, window: window::Id) -> Option<Message> {
@@ -363,12 +359,12 @@ impl Notifications {
     }
 
     fn report_unread(&mut self) -> Task<Message> {
-        let count = self.store.unread();
-        if self.reported == Some(count) {
+        let apps = self.store.unread();
+        if self.reported.as_ref() == Some(&apps) {
             return Task::none();
         }
-        self.reported = Some(count);
-        self.send(&Command::Unread { count })
+        self.reported = Some(apps.clone());
+        self.send(&Command::Unread { apps })
     }
 
     /// Opens or closes the panel as the compositor reports it.

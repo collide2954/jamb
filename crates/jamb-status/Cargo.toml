@@ -1,0 +1,19 @@
+[package]
+name = "jamb-status"
+description = "The battery, the network and the music for the bar and the lock screen of Jamb"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+futures.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

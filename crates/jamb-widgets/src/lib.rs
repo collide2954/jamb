@@ -1,5 +1,8 @@
 //! The parts in iced that the components of Jamb share.
 
+pub mod clock;
+pub mod outputs;
+
 use std::sync::Mutex;
 use std::{process, thread};
 

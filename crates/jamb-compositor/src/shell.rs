@@ -147,8 +147,9 @@ impl Jamb {
             recent: self.desk.recent().to_vec(),
             actions: self.settings.actions(),
             panel: self.overlay.as_ref().and_then(Overlay::panel).cloned(),
-            unread: self.unread,
+            unread: self.unread.clone(),
             locked: self.is_locked(),
+            caps_lock: self.keyboard.modifier_state().caps_lock,
         };
         self.control.report(state);
     }

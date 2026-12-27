@@ -1,0 +1,4 @@
+#%PAM-1.0
+# The lock screen of Jamb. The service password-auth asks only for a password, and never for a fingerprint.
+auth       include      password-auth
+account    include      password-auth
