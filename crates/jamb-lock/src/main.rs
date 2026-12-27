@@ -3,6 +3,7 @@
 //! The compositor starts this program and shows only its windows. After the right password, the program writes one line
 //! to its standard output, which the compositor reads. All other messages go to the standard error.
 
+mod field;
 mod password;
 mod view;
 
@@ -13,7 +14,6 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use iced::futures::channel::mpsc::UnboundedReceiver;
 use iced::futures::channel::oneshot;
-use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation;
 use iced::{Element, Event, Size, Subscription, Task, Theme, event, mouse, theme, window};
 use jamb_control::{LOCK, State, UNLOCK};
@@ -58,7 +58,6 @@ enum Message {
     Control(Control),
     Focus,
     Password(String),
-    Clear,
     Submit,
     Checked(Result<(), Refusal>),
     Frame(Instant),
@@ -153,11 +152,6 @@ impl Lock {
                     self.refusal = None;
                 }
             }
-            Message::Clear => {
-                self.password.clear();
-                self.refusal = None;
-                return operation::focus(FIELD);
-            }
             Message::Submit => return self.submit(),
             Message::Checked(result) => {
                 self.check = None;
@@ -202,13 +196,10 @@ fn unlock() -> Task<Message> {
     Task::none()
 }
 
-/// Keeps the focus in the password field, which a click beside it or Escape would remove.
+/// Keeps the focus in the password field, which a click beside it would remove.
 #[expect(clippy::needless_pass_by_value, reason = "iced decides the form of this function")]
 fn input(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
-        Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Named(Named::Escape), .. }) => {
-            Some(Message::Clear)
-        }
         Event::Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_)) => {
             Some(Message::Focus)
         }

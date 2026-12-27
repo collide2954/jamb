@@ -11,6 +11,7 @@ use jamb_status::music::{Control, Music};
 use jamb_status::network::Network;
 use jamb_widgets::{BOLD, Icon, clock, cut, flat, icon, measure, paint};
 
+use crate::field::Field;
 use crate::password::Refusal;
 use crate::{FIELD, Lock, Message};
 
@@ -69,7 +70,7 @@ fn field(lock: &Lock, colors: Colors) -> Element<'_, Message> {
         value: paint(colors.text),
         selection: paint(colors.accent.with_opacity(0.3)),
     };
-    text_input(if checks { "Checking" } else { "Password" }, &lock.password)
+    let input = text_input(if checks { "Checking" } else { "Password" }, &lock.password)
         .id(FIELD)
         .secure(true)
         .on_input(Message::Password)
@@ -78,8 +79,8 @@ fn field(lock: &Lock, colors: Colors) -> Element<'_, Message> {
         .size(TEXT_SIZE)
         .padding([SPACE_INSIDE, SPACE])
         .width(FIELD_WIDTH)
-        .style(style)
-        .into()
+        .style(style);
+    Element::new(Field(input))
 }
 
 /// The line that moves below the field during a long check.
