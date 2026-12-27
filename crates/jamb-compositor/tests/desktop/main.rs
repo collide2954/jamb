@@ -18,6 +18,7 @@ const SHIFT: u32 = 42;
 const N: u32 = 49;
 const UP: u32 = 103;
 const LEFT: u32 = 105;
+const RIGHT: u32 = 106;
 const DOWN: u32 = 108;
 const SUPER: u32 = 125;
 
@@ -35,7 +36,7 @@ fn a_window_opens_below_the_bar_with_its_own_size() {
 
     // The gap of 8 pixels is below the bar of 26 pixels.
     let picture = desktop.picture();
-    assert_eq!(picture.area_of(RED), Some((8, 34, 300, 200)));
+    assert_eq!(picture.area_of(RED), Some((9, 35, 300, 200)));
 }
 
 #[test]
@@ -47,9 +48,9 @@ fn a_second_window_opens_in_the_free_area() {
     let state = desktop.wait(|state| state.windows.len() == 2);
     assert!(state.windows[1].focused);
     let picture = desktop.picture();
-    assert_eq!(picture.area_of(RED), Some((8, 34, 300, 200)));
+    assert_eq!(picture.area_of(RED), Some((9, 35, 300, 200)));
     // The area below the first window is larger than the one at its right.
-    assert_eq!(picture.area_of(GREEN), Some((8, 242, 300, 200)));
+    assert_eq!(picture.area_of(GREEN), Some((9, 245, 300, 200)));
 }
 
 #[test]
@@ -59,24 +60,24 @@ fn the_arrow_keys_place_the_window() {
     desktop.wait(|state| state.windows.len() == 1);
 
     desktop.press(&[SUPER, LEFT]);
-    app.wait(|event| matches!(event, Event::Size(388, _)));
+    app.wait(|event| matches!(event, Event::Size(386, _)));
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((8, 34, 388, 558))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((9, 35, 386, 556))),
         None
     );
 
     desktop.press(&[SUPER, UP]);
     desktop.press(&[SUPER, UP]);
-    app.wait(|event| matches!(event, Event::Size(800, 574)));
+    app.wait(|event| matches!(event, Event::Size(782, 556)));
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((0, 26, 800, 574))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((9, 35, 782, 556))),
         None
     );
 
     desktop.press(&[SUPER, DOWN]);
     app.wait(|event| matches!(event, Event::Size(300, 200)));
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((8, 34, 300, 200))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((9, 35, 300, 200))),
         None
     );
 }
@@ -109,7 +110,7 @@ fn a_hidden_window_comes_back_with_the_focus() {
 
     desktop.send(&jamb_control::Command::Focus { id });
     desktop.wait(|state| !state.windows[0].hidden && state.windows[0].focused);
-    assert_eq!(desktop.picture().area_of(RED), Some((8, 34, 300, 200)));
+    assert_eq!(desktop.picture().area_of(RED), Some((9, 35, 300, 200)));
 }
 
 #[test]
@@ -161,7 +162,7 @@ fn super_and_a_button_move_and_resize() {
     desktop.pointer(200, 150);
     desktop.button(BUTTON_LEFT, false);
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((108, 84, 300, 200))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((109, 85, 300, 200))),
         None
     );
 
@@ -173,7 +174,7 @@ fn super_and_a_button_move_and_resize() {
     desktop.key(SUPER, false);
     app.wait(|event| *event == Event::Size(320, 210));
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((88, 74, 320, 210))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((89, 75, 320, 210))),
         None
     );
     assert!(!app.events.iter().any(|event| matches!(event, Event::Button(..))));
@@ -190,7 +191,7 @@ fn the_edge_of_a_window_resizes_it() {
     desktop.button(BUTTON_LEFT, false);
     app.wait(|event| *event == Event::Size(350, 200));
     assert_eq!(
-        desktop.picture_with(|picture| picture.area_of(RED) == Some((8, 34, 350, 200))),
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((9, 35, 350, 200))),
         None
     );
 }
@@ -222,15 +223,41 @@ fn clicked(desktop: &mut Desktop) -> App {
 }
 
 #[test]
+fn eight_pixels_are_free_on_each_side_of_a_window() {
+    let mut desktop = Desktop::start(800, 600);
+    let _bar = App::open_component(&desktop, "HEADLESS-1", BLUE);
+    let mut left = App::open(&desktop, "Left", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.press(&[SUPER, LEFT]);
+    left.wait(|event| *event == Event::Size(386, 556));
+    let mut right = App::open(&desktop, "Right", GREEN, (300, 200));
+    desktop.wait(|state| state.windows.len() == 2);
+    desktop.press(&[SUPER, RIGHT]);
+    right.wait(|event| *event == Event::Size(386, 556));
+    let placed = |picture: &desktop::Picture| {
+        picture.area_of(RED) == Some((9, 35, 386, 556))
+            && picture.area_of(GREEN) == Some((405, 35, 386, 556))
+    };
+    assert_eq!(desktop.picture_with(placed), None);
+
+    let picture = desktop.picture();
+    let background = picture.pixel(400, 300);
+    let row: Vec<usize> = (0..800).filter(|x| picture.pixel(*x, 300) == background).collect();
+    let column: Vec<usize> = (0..600).filter(|y| picture.pixel(200, *y) == background).collect();
+    assert_eq!(row, (0..8).chain(396..404).chain(792..800).collect::<Vec<_>>());
+    assert_eq!(column, (26..34).chain(592..600).collect::<Vec<_>>());
+}
+
+#[test]
 fn the_shadow_of_an_app_does_not_cover_the_line() {
     let mut desktop = Desktop::start(800, 600);
     let _app = App::open_with_shadow(&desktop, RED, BLUE);
     desktop.wait(|state| state.windows.len() == 1);
     let picture = desktop.picture();
-    assert_eq!(picture.area_of(RED), Some((8, 34, 300, 200)));
+    assert_eq!(picture.area_of(RED), Some((9, 35, 300, 200)));
     assert_eq!(picture.area_of(BLUE), None);
     let accent = [0x35, 0x84, 0xe4];
-    assert_eq!(picture.area_of(accent), Some((7, 33, 302, 202)));
+    assert_eq!(picture.area_of(accent), Some((8, 34, 302, 202)));
 }
 
 #[test]
@@ -240,7 +267,7 @@ fn a_menu_takes_the_keyboard_and_returns_it() {
     // The menu extends beyond the right side of the window.
     app.open_menu(Some(GREEN), 250, 40);
     assert_eq!(app.events.iter().filter_map(focus).next_back(), Some(false));
-    let expected = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((259, 75, 100, 80));
+    let expected = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((260, 76, 100, 80));
     assert_eq!(desktop.picture_with(expected), None);
 
     // The focus returns at once, and not with the next key.
@@ -265,9 +292,9 @@ fn a_menu_stays_on_the_screen() {
     let mut desktop = Desktop::start(800, 600);
     let mut app = clicked(&mut desktop);
     desktop.press(&[SUPER, DOWN]);
-    // The menu would end 10 pixels below the lower edge of the screen.
+    // The menu would end below the lower edge of the screen.
     desktop.press(&[SUPER, LEFT]);
-    app.wait(|event| *event == Event::Size(388, 558));
+    app.wait(|event| *event == Event::Size(386, 556));
     app.open_menu(Some(GREEN), 50, 495);
     let expected = |picture: &desktop::Picture| {
         picture.area_of(GREEN).is_some_and(|(_, y, w, h)| (w, h) == (100, 80) && y + h <= 600)
@@ -312,9 +339,9 @@ fn a_component_window_is_a_bar_over_the_full_width() {
     let state = desktop.wait(|state| !state.windows.is_empty());
     assert_eq!(state.windows.len(), 1);
     desktop.press(&[SUPER, UP]);
-    app.wait(|event| *event == Event::Size(800, 574));
+    app.wait(|event| *event == Event::Size(782, 556));
     let expected = |picture: &desktop::Picture| {
-        picture.area_of(RED) == Some((0, 26, 800, 574))
+        picture.area_of(RED) == Some((9, 35, 782, 556))
             && picture.area_of(BLUE) == Some((0, 0, 800, 26))
     };
     assert_eq!(desktop.picture_with(expected), None);
@@ -334,12 +361,12 @@ fn a_larger_scale_keeps_the_places() {
     let mut app = App::open(&desktop, "Notes", RED, (300, 200));
     desktop.wait(|state| state.windows.len() == 1);
     desktop.press(&[SUPER, UP]);
-    app.wait(|event| *event == Event::Size(800, 574));
+    app.wait(|event| *event == Event::Size(782, 556));
     let expected = |picture: &desktop::Picture| {
-        // 26 pixels are 32.5 pixels at this scale.
-        picture
-            .area_of(RED)
-            .is_some_and(|(x, y, w, _)| x == 0 && (32..=33).contains(&y) && w >= 999)
+        // The window is 782 pixels wide at (9, 35), which is 977.5 pixels at (11.25, 43.75) at this scale.
+        picture.area_of(RED).is_some_and(|(x, y, w, _)| {
+            (11..=12).contains(&x) && (43..=44).contains(&y) && (977..=978).contains(&w)
+        })
     };
     assert_eq!(desktop.picture_with(expected), None);
 }

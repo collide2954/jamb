@@ -12,5 +12,8 @@ pub use desk::{Desk, Output, WORKSPACES, Window, WindowId};
 pub use place::{Direction, Place, Row, Side, Width};
 pub use rect::Rect;
 
-/// The gap in logical pixels between placed windows, and between them and the edges of the screen.
+/// The free space in logical pixels on each side of a window. It starts outside the line of the window.
 pub const GAP: i32 = 8;
+
+/// The width of the line around a window. A [`Rect`] of a window does not include it.
+pub const LINE: i32 = 1;

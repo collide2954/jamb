@@ -166,9 +166,9 @@ impl Jamb {
         };
         window.on_commit();
         if !toplevel.is_initial_configure_sent() {
-            let bounds = self.desk.active_output().map(|output| output.rect);
+            let bounds = self.desk.largest();
             toplevel.with_pending_state(|state| {
-                state.bounds = bounds.map(|rect| (rect.w, rect.h - BAR_HEIGHT).into());
+                state.bounds = bounds.map(|rect| (rect.w, rect.h).into());
                 state.decoration_mode = Some(Mode::ServerSide);
                 set_tiled(&mut state.states);
             });

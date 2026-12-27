@@ -1,6 +1,6 @@
 //! Halves, thirds and quarters of the screen.
 
-use crate::{GAP, Rect};
+use crate::{GAP, LINE, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Direction {
@@ -86,12 +86,15 @@ impl Place {
         }
     }
 
-    /// Returns the rectangle of the place in `area`.
-    ///
-    /// Placed windows have a gap between each other and to the edges. A maximized window fills the area.
+    /// Returns the rectangle of the place in `area`. Each side keeps the gap, also when the window is maximized.
     pub fn rect(self, area: Rect) -> Rect {
+        self.framed(area).inset(LINE)
+    }
+
+    /// The rectangle with the line of the window.
+    fn framed(self, area: Rect) -> Rect {
         let Self::Part { side, width, row } = self else {
-            return area;
+            return area.inset(GAP);
         };
         let third = (area.w - 4 * GAP) / 3;
         let w = match width {
@@ -128,14 +131,14 @@ mod tests {
         use Direction::Left;
         let widths: Vec<i32> =
             (1..=4).map(|count| press(&vec![Left; count]).unwrap().rect(AREA).w).collect();
-        assert_eq!(widths, [948, 629, 1267, 948]);
+        assert_eq!(widths, [946, 627, 1265, 946]);
     }
 
     #[test]
     fn up_and_down_reach_the_quarters() {
         use Direction::{Down, Right, Up};
-        assert_eq!(press(&[Right, Up]).unwrap().rect(AREA), Rect::new(964, 34, 948, 515));
-        assert_eq!(press(&[Right, Down]).unwrap().rect(AREA), Rect::new(964, 557, 948, 515));
+        assert_eq!(press(&[Right, Up]).unwrap().rect(AREA), Rect::new(965, 35, 946, 513));
+        assert_eq!(press(&[Right, Down]).unwrap().rect(AREA), Rect::new(965, 558, 946, 513));
         assert_eq!(press(&[Right, Down, Up]), press(&[Right]));
         assert_eq!(press(&[Right, Up, Down]), press(&[Right]));
     }
@@ -143,7 +146,7 @@ mod tests {
     #[test]
     fn up_maximizes_and_down_restores() {
         use Direction::{Down, Up};
-        assert_eq!(press(&[Up]).unwrap().rect(AREA), AREA);
+        assert_eq!(press(&[Up]).unwrap().rect(AREA), Rect::new(9, 35, 1902, 1036));
         assert_eq!(press(&[Up, Down]), None);
         assert_eq!(press(&[Down]), None);
     }
@@ -162,9 +165,9 @@ mod tests {
             let halves = [part(Side::Left, Width::Half), part(Side::Right, Width::Half)];
             let thirds = [part(Side::Left, Width::Third), part(Side::Right, Width::TwoThirds)];
             for [left, right] in [halves, thirds] {
-                let gap = right.x - left.right();
+                let gap = right.x - left.right() - 2 * LINE;
                 assert!((GAP..=GAP + 1).contains(&gap), "{gap} pixels at a width of {w}");
-                assert_eq!((left.x, right.right()), (GAP, w - GAP));
+                assert_eq!((left.x, right.right()), (GAP + LINE, w - GAP - LINE));
             }
         }
     }

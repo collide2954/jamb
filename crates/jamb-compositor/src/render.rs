@@ -1,7 +1,7 @@
 //! The picture of an output.
 
 use anyhow::Result;
-use jamb_desk::{Desk, Place};
+use jamb_desk::Desk;
 use jamb_look::{Color, Colors, colors};
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
@@ -218,9 +218,8 @@ impl Jamb {
                 let frame = Rectangle::new(at, size);
                 elements.extend(menus(window, renderer, at, scale));
                 let opened = windows.iter_mut().find(|(_, opened)| opened.window == *window);
-                if let Some((id, opened)) = opened
-                    && let Some(color) = line_color(desk, *id, &colors)
-                {
+                if let Some((id, opened)) = opened {
+                    let color = line_color(desk, *id, &colors);
                     elements.extend(opened.line.elements(frame, paint(color)));
                 }
                 elements.extend(content(window, renderer, frame, scale));
@@ -250,11 +249,8 @@ impl Jamb {
     }
 }
 
-/// A maximized window is drawn without a line, because it touches the edges of the screen.
-fn line_color(desk: &Desk, id: u64, colors: &Colors) -> Option<Color> {
-    let window = desk.window(id)?;
-    let maximized = window.place == Some(Place::Maximized);
-    (!maximized).then_some(if desk.focused() == Some(id) { colors.accent } else { colors.line })
+fn line_color(desk: &Desk, id: u64, colors: &Colors) -> Color {
+    if desk.focused() == Some(id) { colors.accent } else { colors.line }
 }
 
 fn paint(color: Color) -> Color32F {

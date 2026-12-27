@@ -127,6 +127,11 @@ impl Desk {
         self.outputs.iter().find(|output| output.workspace == workspace)
     }
 
+    /// The rectangle of a maximized window on the active output.
+    pub fn largest(&self) -> Option<Rect> {
+        Some(Place::Maximized.rect(self.work_area(self.active_output()?)))
+    }
+
     /// The part of an output below its bar.
     fn work_area(&self, output: &Output) -> Rect {
         let Rect { x, y, w, h } = output.rect;
@@ -311,7 +316,7 @@ mod tests {
         assert_eq!(desk.focused(), Some(2));
         assert_eq!(
             desk.stack(),
-            [(1, Rect::new(8, 34, 800, 600)), (2, Rect::new(816, 34, 800, 600))]
+            [(1, Rect::new(9, 35, 800, 600)), (2, Rect::new(819, 35, 800, 600))]
         );
     }
 
@@ -348,10 +353,10 @@ mod tests {
         let mut desk = laptop();
         desk.open(1, (800, 600));
         desk.place_towards(Direction::Up);
-        assert_eq!(desk.rect(1), Some(Rect::new(0, 26, 1920, 1054)));
+        assert_eq!(desk.rect(1), Some(Rect::new(9, 35, 1902, 1036)));
         desk.resized(1, (1920, 1054));
         desk.place_towards(Direction::Down);
-        assert_eq!(desk.rect(1), Some(Rect::new(8, 34, 800, 600)));
+        assert_eq!(desk.rect(1), Some(Rect::new(9, 35, 800, 600)));
     }
 
     #[test]

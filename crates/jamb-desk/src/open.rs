@@ -1,12 +1,19 @@
 //! The position of a new window.
 
-use crate::{GAP, Rect};
+use crate::{GAP, LINE, Rect};
 
 /// Returns the position of a new window of the size `(w, h)`.
 ///
 /// `windows` are the visible windows, the most recently used one first. The new window goes into the largest free area
 /// that can contain it. Without such an area it covers as little as possible, and least of all the recent windows.
 pub fn position(area: Rect, (w, h): (i32, i32), windows: &[Rect]) -> (i32, i32) {
+    let framed: Vec<Rect> = windows.iter().map(|window| window.inset(-LINE)).collect();
+    let (x, y) = framed_position(area, (w + 2 * LINE, h + 2 * LINE), &framed);
+    (x + LINE, y + LINE)
+}
+
+/// Does the same for rectangles that include the line.
+fn framed_position(area: Rect, (w, h): (i32, i32), windows: &[Rect]) -> (i32, i32) {
     let inner = area.inset(GAP);
     let free = free_areas(inner, windows)
         .into_iter()
@@ -100,25 +107,25 @@ mod tests {
 
     #[test]
     fn the_first_window_opens_at_the_top_left() {
-        assert_eq!(position(AREA, (800, 600), &[]), (8, 34));
+        assert_eq!(position(AREA, (800, 600), &[]), (9, 35));
     }
 
     #[test]
     fn a_second_window_opens_beside_the_first() {
-        assert_eq!(position(AREA, (800, 600), &[Rect::new(8, 34, 800, 600)]), (816, 34));
+        assert_eq!(position(AREA, (800, 600), &[Rect::new(9, 35, 800, 600)]), (819, 35));
     }
 
     #[test]
     fn the_largest_free_area_wins() {
-        // 600 pixels are free at the left and 700 at the right.
+        // 599 pixels are free at the left and 699 at the right.
         let middle = Rect::new(616, 34, 588, 1038);
-        assert_eq!(position(AREA, (500, 500), &[middle]), (1212, 34));
+        assert_eq!(position(AREA, (500, 500), &[middle]), (1214, 35));
     }
 
     #[test]
     fn a_window_without_space_covers_the_older_window() {
-        let recent = Rect::new(8, 34, 948, 1038);
-        let old = Rect::new(964, 34, 948, 1038);
+        let recent = Rect::new(9, 35, 946, 1036);
+        let old = Rect::new(965, 35, 946, 1036);
         let (x, y) = position(AREA, (900, 900), &[recent, old]);
         let new = Rect::new(x, y, 900, 900);
         assert_eq!(new.overlap(recent), 0);
@@ -127,7 +134,7 @@ mod tests {
 
     #[test]
     fn a_window_larger_than_the_screen_shows_its_top_left_corner() {
-        assert_eq!(position(AREA, (3000, 2000), &[]), (8, 34));
+        assert_eq!(position(AREA, (3000, 2000), &[]), (9, 35));
     }
 
     fn rects() -> impl Strategy<Value = Vec<Rect>> {
@@ -148,11 +155,11 @@ mod tests {
             let (x, y) = position(AREA, (w, h), &windows);
             let new = Rect::new(x, y, w, h);
             if windows.iter().any(|window| window.overlap(new) > 0) {
-                let inner = AREA.inset(GAP);
+                let inner = AREA.inset(GAP + LINE);
                 for y in (inner.y..=inner.bottom() - h).step_by(37) {
                     for x in (inner.x..=inner.right() - w).step_by(41) {
                         let other = Rect::new(x, y, w, h);
-                        prop_assert!(windows.iter().any(|window| window.inset(-GAP).overlap(other) > 0));
+                        prop_assert!(windows.iter().any(|window| window.inset(-GAP - 2 * LINE).overlap(other) > 0));
                     }
                 }
             }
