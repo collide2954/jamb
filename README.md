@@ -35,6 +35,19 @@ podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 
 `jamb-compositor --window` runs in a window of another desktop, and `packaging/build.sh` makes the RPM packages.
 
+## Try it in a window
+
+Jamb also runs as a window of another desktop. A toolbox is enough for this, so the system itself does not change:
+
+```bash
+toolbox create jamb
+toolbox run -c jamb sudo dnf install dbus-daemon ./jamb-*.rpm
+toolbox run -c jamb dbus-run-session jamb-compositor
+```
+
+GNOME asks whether Jamb may have all shortcuts, and Super+Esc returns them to GNOME. The launcher lists only the apps in
+the toolbox. The account there has no password, so any text opens the lock screen. Super+Shift+Esc closes the window.
+
 ## Keys
 
 | Keys | Action |

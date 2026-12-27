@@ -6,6 +6,9 @@ use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::winit::{self, WinitEvent, WinitEventLoop, WinitGraphicsBackend};
 use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
+use smithay::reexports::winit::dpi::LogicalSize;
+use smithay::reexports::winit::platform::wayland::WindowAttributesExtWayland;
+use smithay::reexports::winit::window::Window;
 use smithay::utils::{Physical, Size, Transform};
 
 use super::reserve::{self, Keys};
@@ -29,9 +32,12 @@ impl std::fmt::Debug for Nested {
 
 impl Nested {
     pub fn new() -> Result<Self> {
-        let (window, events) = winit::init::<GlesRenderer>()
+        let attributes = Window::default_attributes()
+            .with_inner_size(LogicalSize::new(1280.0, 800.0))
+            .with_title("Jamb")
+            .with_name("jamb", "");
+        let (window, events) = winit::init_from_attributes::<GlesRenderer>(attributes)
             .map_err(|error| anyhow!("Could not open a window: {error}"))?;
-        window.window().set_title("Jamb");
         let properties = PhysicalProperties {
             size: (0, 0).into(),
             subpixel: Subpixel::Unknown,
