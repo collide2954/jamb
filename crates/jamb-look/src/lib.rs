@@ -116,7 +116,7 @@ pub const SPACE_GROUPS: f32 = 16.0;
 /// The height of a row in a list or a menu.
 pub const ROW_HEIGHT: f32 = 24.0;
 
-/// The height of the top row of an app, with its tools, its title and the window buttons.
+/// The height of the top row of an app, which holds the tools and the window buttons beside the title.
 pub const HEADER_HEIGHT: f32 = 30.0;
 
 /// The width of the ring around the control with the keyboard focus.

@@ -141,7 +141,7 @@ impl Jamb {
         self.control.report(state);
     }
 
-    /// Handles a new frame of a toplevel surface.
+    /// Handles a new frame of a window.
     pub fn commit_toplevel(&mut self, surface: &WlSurface) {
         if let Some(index) = self.unopened(surface) {
             self.commit_unopened(index);
@@ -200,7 +200,7 @@ impl Jamb {
         }
         let size = opened.window.geometry().size;
         if let Some(resize) = opened.resize {
-            // The app can confirm an older size while the drag goes on. The next size follows then.
+            // The app can confirm an older size while the drag continues. The next size follows then.
             if confirmed_size(toplevel) == Some((rect.w, rect.h))
                 && (rect.w, rect.h) != (size.w, size.h)
             {

@@ -118,7 +118,7 @@ impl Jamb {
             .and_then(|device| device.try_get_render_node());
         let formats = renderer.dmabuf_formats();
         let Ok(Some(node)) = device else {
-            tracing::info!("The renderer has no device, so clients use shared memory");
+            tracing::info!("The renderer runs without a device, so clients use shared memory");
             return;
         };
         match DmabufFeedbackBuilder::new(node.dev_id(), formats).build() {

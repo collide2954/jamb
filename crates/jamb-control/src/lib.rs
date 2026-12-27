@@ -66,7 +66,7 @@ pub enum Command {
     Hide {
         id: u64,
     },
-    /// Presses or releases a key by its evdev code. Only the headless compositor accepts it.
+    /// Presses or releases a key by its Linux input code. Only the headless compositor accepts it.
     Key {
         code: u32,
         pressed: bool,
@@ -76,7 +76,7 @@ pub enum Command {
         x: f64,
         y: f64,
     },
-    /// Presses or releases a button by its evdev code. Only the headless compositor accepts it.
+    /// Presses or releases a button by its Linux input code. Only the headless compositor accepts it.
     Button {
         code: u32,
         pressed: bool,

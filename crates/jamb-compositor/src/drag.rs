@@ -14,7 +14,7 @@ use smithay::utils::{Logical, Point, Serial};
 use crate::input::{resize_icon, round};
 use crate::state::{Jamb, Resize};
 
-/// The smallest size that a drag can give a window.
+/// The smallest width and height of a window after a drag.
 const SMALLEST: i32 = 100;
 
 type Focused = Option<(<Jamb as SeatHandler>::PointerFocus, Point<f64, Logical>)>;

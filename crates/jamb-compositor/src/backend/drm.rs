@@ -130,7 +130,7 @@ impl Session {
         };
         let modes = connector.modes();
         let mode =
-            *modes.iter().find(preferred).or(modes.first()).context("The screen has no mode")?;
+            *modes.iter().find(preferred).or(modes.first()).context("The screen lacks a mode")?;
         let (width, height) = connector.size().unwrap_or((0, 0));
         let millimeters = |length: u32| i32::try_from(length).unwrap_or(0);
         let properties = PhysicalProperties {

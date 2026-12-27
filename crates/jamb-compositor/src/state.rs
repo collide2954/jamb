@@ -376,7 +376,7 @@ impl Jamb {
         }
     }
 
-    /// Moves the pointer to a position and gives the surface below it the pointer focus.
+    /// Moves the pointer to a position, and its focus to the surface there.
     pub fn move_pointer(&mut self, to: Point<f64, Logical>) {
         let to = self.inside_outputs(to);
         self.point(to, self.milliseconds());
@@ -386,7 +386,7 @@ impl Jamb {
         self.clock.now().as_millis()
     }
 
-    /// Gives the keyboard focus to the focused window.
+    /// Moves the keyboard focus to the focused window.
     pub fn focus_keyboard(&mut self) {
         let surface = self
             .desk

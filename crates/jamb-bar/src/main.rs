@@ -218,7 +218,7 @@ fn paint(color: Color) -> iced::Color {
     iced::Color::from_rgba(color.red, color.green, color.blue, color.opacity)
 }
 
-/// Returns the width of a text in the bar.
+/// Returns the width of a string in the bar.
 fn measure(content: &str) -> f32 {
     Paragraph::with_text(core_text::Text {
         content,

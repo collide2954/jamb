@@ -49,7 +49,7 @@ fn run() -> Result<()> {
             "--session" => kind = Kind::Session,
             "--window" => kind = Kind::Window,
             "--headless" => {
-                let size = arguments.next().context("--headless has no size")?;
+                let size = arguments.next().context("--headless needs a size")?;
                 kind = Kind::Headless(parse_size(&size).context("The size is not like 1920x1080")?);
             }
             "--" => program = arguments.by_ref().collect(),

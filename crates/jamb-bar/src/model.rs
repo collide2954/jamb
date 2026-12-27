@@ -45,7 +45,7 @@ pub fn name_width(count: usize, available: f32) -> f32 {
     share.min(WIDEST).floor()
 }
 
-/// Cuts a text at its end until it fits into a width.
+/// Cuts a string at its end until it fits into a width.
 pub fn cut(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
     if measure(text) <= width {
         return text.to_owned();

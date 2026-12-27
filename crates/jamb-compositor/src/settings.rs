@@ -126,7 +126,7 @@ impl Settings {
             compositor.scale
         } else {
             problems.push(format!(
-                "compositor.toml: the scale {} is not between 0.5 and 4",
+                "The scale {} in compositor.toml is not between 0.5 and 4",
                 compositor.scale
             ));
             1.0

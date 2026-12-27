@@ -211,7 +211,7 @@ impl Jamb {
     }
 }
 
-/// A maximized window has no line, because it touches the edges of the screen.
+/// A maximized window is drawn without a line, because it touches the edges of the screen.
 fn line_color(desk: &Desk, id: u64, colors: &Colors) -> Option<Color> {
     let window = desk.window(id)?;
     let maximized = window.place == Some(Place::Maximized);
