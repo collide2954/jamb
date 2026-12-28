@@ -22,7 +22,7 @@ use crate::runtime::window::raw_window_handle;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::monitor::MonitorHandle;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub struct WindowManager<P, C>
@@ -33,6 +33,7 @@ where
 {
     aliases: BTreeMap<winit::window::WindowId, Id>,
     entries: BTreeMap<Id, Window<P, C>>,
+    opening: BTreeSet<Id>,
 }
 
 impl<P, C> WindowManager<P, C>
@@ -45,7 +46,24 @@ where
         Self {
             aliases: BTreeMap::new(),
             entries: BTreeMap::new(),
+            opening: BTreeSet::new(),
         }
+    }
+
+    /// Remembers a window that the event loop is about to create.
+    pub fn start_opening(&mut self, id: Id) {
+        let _ = self.opening.insert(id);
+    }
+
+    /// Returns false if the program has closed the window since the call of
+    /// [`start_opening`](Self::start_opening).
+    pub fn finish_opening(&mut self, id: Id) -> bool {
+        self.opening.remove(&id)
+    }
+
+    /// Closes a window that the event loop has not created yet.
+    pub fn cancel_opening(&mut self, id: Id) {
+        let _ = self.opening.remove(&id);
     }
 
     pub fn insert(

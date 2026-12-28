@@ -577,6 +577,11 @@ async fn run_instance<P>(
                 make_visible,
                 on_open,
             } => {
+                if !window_manager.finish_opening(id) {
+                    is_window_opening = false;
+                    continue;
+                }
+
                 if compositor.is_none() {
                     let (compositor_sender, compositor_receiver) =
                         oneshot::channel();
@@ -1384,6 +1389,7 @@ fn run_action<'a, P, C>(
             window::Action::Open(id, settings, channel) => {
                 let monitor = window_manager.last_monitor();
 
+                window_manager.start_opening(id);
                 control_sender
                     .start_send(Control::CreateWindow {
                         id,
@@ -1400,6 +1406,7 @@ fn run_action<'a, P, C>(
             window::Action::Close(id) => {
                 let _ = ui_caches.remove(&id);
                 let _ = interfaces.remove(&id);
+                window_manager.cancel_opening(id);
 
                 if let Some(window) = window_manager.remove(id) {
                     if clipboard.window_id() == Some(window.raw.id()) {
