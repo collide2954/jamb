@@ -21,6 +21,9 @@ const WIDTH: f32 = 480.0;
 /// The highest number of rows on the screen.
 const ROWS: usize = 12;
 
+/// The lowest number of rows in a list of windows, so that a new window has a free row.
+const WINDOW_ROWS: usize = 4;
+
 /// An action of the user in the window.
 #[derive(Clone, Copy, Debug)]
 pub enum Action {
@@ -50,6 +53,8 @@ pub struct Dialog {
     pub remember: Option<bool>,
     /// The part of the list above its visible area.
     pub offset: f32,
+    /// The number of rows in the visible area. It stays the same, so that no button moves while the user aims at it.
+    visible: usize,
 }
 
 #[derive(Debug)]
@@ -71,8 +76,11 @@ impl Dialog {
             chosen: None,
             remember: can_last.then_some(false),
             offset: 0.0,
+            visible: 0,
         };
         dialog.follow(state, apps);
+        let lowest = if kinds.windows { WINDOW_ROWS } else { 1 };
+        dialog.visible = dialog.rows.len().clamp(lowest, ROWS);
         dialog
     }
 
@@ -110,7 +118,7 @@ impl Dialog {
     }
 
     fn list_height(&self) -> f32 {
-        length(self.rows.len().clamp(1, ROWS))
+        length(self.visible)
     }
 
     pub fn size(&self) -> Size {
@@ -129,7 +137,8 @@ impl Dialog {
         });
         let list: Element<'_, Action> = if self.rows.is_empty() {
             let nothing = text("No windows").color(paint(colors.dim_text));
-            container(nothing).padding([0.0, SPACE_INSIDE]).center_y(ROW_HEIGHT).into()
+            let row = container(nothing).padding([0.0, SPACE_INSIDE]).center_y(ROW_HEIGHT);
+            container(row).height(self.list_height()).into()
         } else {
             let rows = Column::with_children(rows).width(Fill);
             scroll(rows.padding(Padding::ZERO.right(SPACE_INSIDE)).into(), colors)
@@ -303,6 +312,19 @@ mod tests {
         assert_eq!((window.handle.as_str(), window.title.as_str()), ("handle-2", "Another title"));
         dialog.follow(&state(1), &apps());
         assert_eq!(dialog.chosen(), None);
+    }
+
+    #[test]
+    fn no_button_moves_when_a_window_opens_or_closes() {
+        for (windows, rows) in [(1, WINDOW_ROWS), (5, 6), (20, ROWS)] {
+            let mut dialog = Dialog::new("", ALL, false, &state(windows), &apps());
+            let size = dialog.size();
+            assert!((dialog.list_height() - length(rows)).abs() < 0.1);
+            for windows in [0, 9, 30] {
+                dialog.follow(&state(windows), &apps());
+                assert_eq!(dialog.size(), size);
+            }
+        }
     }
 
     #[test]

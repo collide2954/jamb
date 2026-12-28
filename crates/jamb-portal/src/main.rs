@@ -184,10 +184,8 @@ impl Portal {
         let Some(open) = &mut self.open else {
             return if is_first { self.ask_next() } else { Task::none() };
         };
-        let size = open.dialog.size();
         open.dialog.follow(&self.state, &self.apps);
-        let new = open.dialog.size();
-        if new == size { Task::none() } else { window::resize(open.window, new) }
+        Task::none()
     }
 
     /// Answers the next request with an earlier permission, or opens its question.
