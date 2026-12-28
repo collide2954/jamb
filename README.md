@@ -133,6 +133,14 @@ Some apps support only X11. Their windows appear like all others, through
 [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite). It starts with the first X11 app and then needs
 about 32 MB. X11 apps can read the keys of each other, but not those of Wayland apps.
 
+## More than one monitor
+
+Each monitor shows one workspace. If you unplug a monitor, its windows wait on their workspace. They are back in their places
+when you connect it again.
+
+If you close the lid of the laptop while a monitor is connected, the screen of the laptop turns off and the session goes on.
+Without a monitor, `logind` suspends the computer, also when you unplug the monitor while the lid is closed.
+
 ## After a crash
 
 If the compositor crashes, all apps end with it. The session then starts again behind the lock screen, and Jamb opens the same

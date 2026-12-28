@@ -128,11 +128,17 @@ impl Session {
             return false;
         }
         for (output, screen) in self.screens.values() {
-            if let Err(error) = screen.with_compositor(DrmCompositor::clear) {
-                tracing::warn!("Could not turn {} off: {error}", output.name());
-            }
+            clear(output, screen);
         }
         true
+    }
+
+    pub fn turn_off_output(&mut self, output: &Output) {
+        if self.seat.is_active()
+            && let Some((_, screen)) = self.screens.values().find(|(other, _)| other == output)
+        {
+            clear(output, screen);
+        }
     }
 
     fn connect(&mut self, connector: &connector::Info, crtc: crtc::Handle) -> Result<Output> {
@@ -169,6 +175,12 @@ impl Session {
             .map_err(|error| anyhow!("{error}"))?;
         self.screens.insert(crtc, (output.clone(), screen));
         Ok(output)
+    }
+}
+
+fn clear(output: &Output, screen: &Screen) {
+    if let Err(error) = screen.with_compositor(DrmCompositor::clear) {
+        tracing::warn!("Could not turn {} off: {error}", output.name());
     }
 }
 
@@ -224,6 +236,7 @@ pub fn start(jamb: &mut Jamb) -> Result<()> {
             scan(jamb);
             jamb.active();
             jamb.restart_drawing();
+            jamb.turn_off_covered();
         }
     });
     inserted.map_err(|error| error.error)?;

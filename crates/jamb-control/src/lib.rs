@@ -251,6 +251,10 @@ pub enum Command {
         name: String,
         size: Option<(i32, i32)>,
     },
+    /// Closes or opens the lid of the laptop. Only the headless compositor accepts it.
+    Lid {
+        closed: bool,
+    },
     /// Writes the next frame of a monitor as a PNG file, of the first one without a name. Only the headless
     /// compositor accepts it.
     Picture {

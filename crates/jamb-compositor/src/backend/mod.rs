@@ -116,6 +116,13 @@ impl Backend {
         }
     }
 
+    /// Turns one screen off until its next frame.
+    pub fn turn_off_output(&mut self, output: &Output) {
+        if let Self::Session(session) = self {
+            session.turn_off_output(output);
+        }
+    }
+
     /// Writes the next frame of an output to a file, of the first one without a name.
     pub fn request_picture(&mut self, path: PathBuf, output: Option<&str>) {
         if let Self::Headless(headless) = self {

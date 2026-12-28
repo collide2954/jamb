@@ -52,6 +52,7 @@ use crate::frame::{Edge, Programs};
 use crate::idle::Idle;
 use crate::levels::Levels;
 use crate::lock::Lock;
+use crate::login::Order;
 use crate::overlay::Overlay;
 use crate::restore::Restore;
 use crate::settings::Settings;
@@ -125,6 +126,12 @@ pub struct Jamb {
     pub drag_icon: Option<WlSurface>,
 
     frames: Vec<(Output, Frame)>,
+    /// The lid of the laptop is closed.
+    pub lid_closed: bool,
+    /// logind ignores the lid, because there is another monitor.
+    ignores_lid: bool,
+    /// The screen of the laptop while it is off below the lid, and its right edge.
+    covered: Option<(Output, i32)>,
     /// The outputs that the apps know.
     shared: Vec<(Output, GlobalId)>,
 }
@@ -291,6 +298,9 @@ pub fn run(kind: &Kind, again: bool, program: &[String]) -> Result<()> {
         cursors: Cursors::load(),
         drag_icon: None,
         frames: Vec::new(),
+        lid_closed: false,
+        ignores_lid: false,
+        covered: None,
         shared: Vec::new(),
     };
     Backend::start(&mut jamb)?;
@@ -366,6 +376,11 @@ fn dispatch_clients(events: &LoopHandle<'static, Jamb>, display: Display<Jamb>) 
     Ok(())
 }
 
+/// Recognizes the screen of a laptop by its connector.
+fn is_built_in(output: &Output) -> bool {
+    ["eDP-", "LVDS-", "DSI-"].iter().any(|connector| output.name().starts_with(connector))
+}
+
 impl Jamb {
     /// Runs after each group of events.
     fn finish_events(&mut self) {
@@ -395,10 +410,17 @@ impl Jamb {
     pub fn connect_output(&mut self, output: &Output) {
         let scale = smithay::output::Scale::Fractional(self.settings.scale);
         output.change_current_state(None, None, Some(scale), None);
-        let right = self.desk.outputs().iter().map(|output| output.rect.right()).max().unwrap_or(0);
+        let shown = self.desk.outputs().iter().map(|output| output.rect.right()).max();
+        let covered = self.covered.as_ref().map(|(_, right)| *right);
+        let right = shown.max(covered).unwrap_or(0);
         output.change_current_state(None, None, None, Some((right, 0).into()));
+        self.show_output(output);
+        self.follow_lid();
+    }
+
+    fn show_output(&mut self, output: &Output) {
         self.shared.push((output.clone(), output.create_global::<Self>(&self.display)));
-        self.space.map_output(output, (right, 0));
+        self.space.map_output(output, output.current_location());
         if self.frames.is_empty()
             && let Some(area) = self.space.output_geometry(output)
         {
@@ -421,6 +443,54 @@ impl Jamb {
     }
 
     pub fn disconnect_output(&mut self, output: &Output) {
+        if self.covered.take_if(|(covered, _)| covered == output).is_some() {
+            return;
+        }
+        let is_last = self.frames.iter().all(|(other, _)| other == output);
+        if is_last && let Some((covered, _)) = self.covered.take() {
+            self.show_output(&covered);
+        }
+        self.hide_output(output);
+        self.follow_lid();
+    }
+
+    pub fn set_lid(&mut self, closed: bool) {
+        self.lid_closed = closed;
+        self.follow_lid();
+    }
+
+    /// Turns the screen of the laptop off below a closed lid, if there is another one, and on again above it.
+    pub fn follow_lid(&mut self) {
+        let ignores_lid = self.frames.iter().any(|(output, _)| !is_built_in(output));
+        if ignores_lid != self.ignores_lid {
+            self.ignores_lid = ignores_lid;
+            self.idle.order(Order::IgnoreLid(ignores_lid));
+        }
+        if !self.lid_closed {
+            if let Some((covered, _)) = self.covered.take() {
+                self.show_output(&covered);
+            }
+            return;
+        }
+        let (own, others): (Vec<Output>, Vec<Output>) =
+            self.frames.iter().map(|(output, _)| output.clone()).partition(is_built_in);
+        if let Some(own) = own.first()
+            && !others.is_empty()
+        {
+            let right = self.space.output_geometry(own).map_or(0, |area| area.loc.x + area.size.w);
+            self.hide_output(own);
+            self.covered = Some((own.clone(), right));
+            self.turn_off_covered();
+        }
+    }
+
+    pub fn turn_off_covered(&mut self) {
+        if let Some((covered, _)) = &self.covered {
+            self.backend.turn_off_output(covered);
+        }
+    }
+
+    fn hide_output(&mut self, output: &Output) {
         self.frames.retain(|(other, _)| other != output);
         self.forget_shared(output);
         self.space.unmap_output(output);

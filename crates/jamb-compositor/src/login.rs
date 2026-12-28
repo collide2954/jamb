@@ -56,6 +56,8 @@ pub enum Order {
     /// The screens show nothing of the session any more.
     Hidden,
     Suspend,
+    /// While this is true, a closed lid does not suspend the computer.
+    IgnoreLid(bool),
 }
 
 /// Starts the connections in threads of their own.
@@ -63,8 +65,9 @@ pub fn connect(events: &Sender<Event>) -> UnboundedSender<Order> {
     let (sender, mut orders) = unbounded();
     let system = events.clone();
     thread::spawn(move || {
+        let mut ignores_lid = false;
         loop {
-            match zbus::block_on(follow_login(&system, &mut orders)) {
+            match zbus::block_on(follow_login(&system, &mut orders, &mut ignores_lid)) {
                 Ok(()) => tracing::info!("logind has restarted"),
                 Err(error) => tracing::warn!("Could not talk to logind: {error}"),
             }
@@ -91,12 +94,14 @@ enum Input {
 async fn follow_login(
     events: &Sender<Event>,
     orders: &mut UnboundedReceiver<Order>,
+    ignores_lid: &mut bool,
 ) -> zbus::Result<()> {
     let connection = Builder::system().method_timeout(PATIENCE).build().await?;
     let owners = owner_changes(&connection, LOGIN).await?;
     let owner = owner(&connection, LOGIN).await?;
     let session = session(&connection).await?;
     let mut inhibitor = Some(inhibit(&connection).await?);
+    let mut lid = ignore_lid(&connection, *ignores_lid).await;
     let kept = kept(&connection).await?;
     let _ = events.send(Event::KeptBySystem(kept));
 
@@ -119,6 +124,11 @@ async fn follow_login(
                     &locked,
                 );
                 report(call.await);
+            }
+            Input::Order(Order::IgnoreLid(ignores)) => {
+                *ignores_lid = ignores;
+                drop(lid.take());
+                lid = ignore_lid(&connection, ignores).await;
             }
             Input::Order(Order::Suspend) => {
                 // The argument false forbids a question for a password, which nobody could answer.
@@ -216,6 +226,22 @@ async fn inhibit(connection: &Connection) -> zbus::Result<OwnedFd> {
     let body = ("sleep", "Jamb", "Lock the screen", "delay");
     let reply = connection.call_method(Some(LOGIN), PATH, Some(MANAGER), "Inhibit", &body).await?;
     reply.body().deserialize()
+}
+
+/// Asks logind to ignore the lid until this file is closed. If the lid is closed then, logind suspends the computer.
+async fn ignore_lid(connection: &Connection, ignores: bool) -> Option<OwnedFd> {
+    if !ignores {
+        return None;
+    }
+    let body = ("handle-lid-switch", "Jamb", "Another monitor is connected", "block");
+    let reply = connection.call_method(Some(LOGIN), PATH, Some(MANAGER), "Inhibit", &body).await;
+    match reply.and_then(|reply| reply.body().deserialize()) {
+        Ok(file) => Some(file),
+        Err(error) => {
+            tracing::warn!("logind does not ignore the lid: {error}");
+            None
+        }
+    }
 }
 
 /// Returns true if a program keeps the session active.

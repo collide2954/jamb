@@ -77,7 +77,7 @@ impl Idle {
         self.dimmed.is_some_and(|start| start.elapsed() < FADE)
     }
 
-    fn order(&self, order: Order) {
+    pub fn order(&self, order: Order) {
         if let Some(orders) = &self.orders {
             // The thread never ends.
             let _ = orders.unbounded_send(order);

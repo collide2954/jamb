@@ -105,6 +105,7 @@ impl Jamb {
                 | Command::Pointer { .. }
                 | Command::Button { .. }
                 | Command::Monitor { .. }
+                | Command::Lid { .. }
                 | Command::Picture { .. }
         );
         if simulated && !self.backend.is_headless() {
@@ -177,6 +178,7 @@ impl Jamb {
                 self.button(code, state, time);
             }
             Command::Monitor { name, size } => self.change_monitor(&name, size),
+            Command::Lid { closed } => self.set_lid(closed),
             Command::Picture { path, output } => {
                 self.backend.request_picture(path, output.as_deref());
                 self.queue_draw();

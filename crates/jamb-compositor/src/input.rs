@@ -3,8 +3,9 @@
 use jamb_control::OpenPanel;
 use jamb_desk::{Rect, WindowId};
 use smithay::backend::input::{
-    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-    KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device, DeviceCapability, Event,
+    InputBackend, InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+    PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent,
 };
 use smithay::input::keyboard::{FilterResult, Keycode, Keysym};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent};
@@ -58,6 +59,21 @@ impl Jamb {
                 self.button(event.button_code(), event.state(), event.time_msec());
             }
             InputEvent::PointerAxis { event } => self.scroll::<B>(&event),
+            InputEvent::SwitchToggle { event } if event.switch() == Some(Switch::Lid) => {
+                self.set_lid(event.state() == SwitchState::On);
+            }
+            // On another virtual terminal, the lid can open or close without an event. When the session comes back, its
+            // switch is a new device, and only a closed lid sends an event.
+            InputEvent::DeviceRemoved { device }
+                if device.has_capability(DeviceCapability::Switch) =>
+            {
+                self.lid_closed = false;
+            }
+            InputEvent::DeviceAdded { device }
+                if device.has_capability(DeviceCapability::Switch) =>
+            {
+                self.events.insert_idle(Self::follow_lid);
+            }
             _ => {}
         }
     }
