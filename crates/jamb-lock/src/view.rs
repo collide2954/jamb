@@ -1,8 +1,6 @@
 //! The content of the lock screen.
 
-use std::time::Duration;
-
-use iced::widget::{Space, button, column, container, row, space, stack, text, text_input};
+use iced::widget::{Space, button, column, container, row, stack, text, text_input};
 use iced::{Background, Border, Center, Element, Fill, Theme};
 use jamb_control::{Level, Unread};
 use jamb_look::{
@@ -11,7 +9,7 @@ use jamb_look::{
 use jamb_status::battery::Battery;
 use jamb_status::music::{Control, Music};
 use jamb_status::network::Network;
-use jamb_widgets::{BOLD, Icon, clock, cut, flat, icon, level, measure, paint, status};
+use jamb_widgets::{BOLD, Icon, clock, cut, flat, icon, level, measure, paint, progress, status};
 
 use crate::field::Field;
 use crate::password::Refusal;
@@ -28,22 +26,17 @@ const TITLE_WIDTH: f32 = 320.0;
 /// The highest number of apps with new notifications.
 const APPS: usize = 5;
 
-/// The time until a line shows that the check still runs, and the time of one pass of this line.
-const WAIT: Duration = Duration::from_millis(300);
-const PASS: Duration = Duration::from_millis(900);
-const LINE_WIDTH: f32 = 60.0;
-const LINE_HEIGHT: f32 = 2.0;
-
 pub fn screen(lock: &Lock, colors: Colors) -> Element<'_, Message> {
     let time = text(clock::text(lock.now, "%H:%M")).size(CLOCK_SIZE).line_height(1.0);
     let date = text(clock::text(lock.now, "%A, %B %-d"));
+    let passed = lock.check.map(|start| lock.frame.saturating_duration_since(start));
     let center = column![
         time,
         Space::new().height(SPACE),
         date,
         Space::new().height(SPACE_GROUPS),
         field(lock, colors),
-        waiting(lock, colors),
+        progress(passed, FIELD_WIDTH, colors),
         Space::new().height(SPACE_INSIDE),
         text(hint(lock.refusal.as_ref(), lock.state.caps_lock)),
     ]
@@ -92,26 +85,6 @@ fn field(lock: &Lock, colors: Colors) -> Element<'_, Message> {
         .width(FIELD_WIDTH)
         .style(style);
     Element::new(Field(input))
-}
-
-/// The line that moves below the field during a long check.
-fn waiting(lock: &Lock, colors: Colors) -> Element<'_, Message> {
-    let passed = lock.check.map(|start| lock.frame.saturating_duration_since(start));
-    let Some(time) = passed.and_then(|passed| passed.checked_sub(WAIT)) else {
-        return Space::new().height(LINE_HEIGHT).into();
-    };
-    let line = container(space())
-        .width(LINE_WIDTH)
-        .height(LINE_HEIGHT)
-        .style(move |_| paint(colors.accent).into());
-    let start = Space::new().width(position(time) * (FIELD_WIDTH - LINE_WIDTH));
-    container(row![start, line]).width(FIELD_WIDTH).into()
-}
-
-/// Returns the place of the line between 0 and 1. It moves there and back.
-fn position(time: Duration) -> f32 {
-    let passes = time.as_secs_f32() / PASS.as_secs_f32();
-    1.0 - (passes.rem_euclid(2.0) - 1.0).abs()
 }
 
 /// Returns the text below the field. An empty text keeps the place of the others.
@@ -189,13 +162,5 @@ mod tests {
         assert_eq!(hint(Some(&Refusal::Wrong), true), "Caps Lock is on");
         assert_eq!(hint(Some(&Refusal::Wrong), false), "Wrong password");
         assert_eq!(hint(None, false), "");
-    }
-
-    #[test]
-    fn the_line_moves_there_and_back() {
-        for (passes, expected) in [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (1.5, 0.5), (2.0, 0.0)] {
-            let place = position(PASS.mul_f32(passes));
-            assert!((place - expected).abs() < 1e-4, "{passes}: {place}");
-        }
     }
 }

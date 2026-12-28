@@ -1,0 +1,17 @@
+[Unit]
+Description=Password dialog of Jamb
+PartOf=jamb.target
+After=graphical-session-pre.target
+# The program runs only in a session of Jamb. In a session of GNOME, GNOME Shell has these dialogs.
+ConditionEnvironment=JAMB_COMPONENTS_DISPLAY
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=org.gnome.keyring.SystemPrompter
+# The components have a Wayland socket of their own.
+ExecStart=/usr/bin/env WAYLAND_DISPLAY=${JAMB_COMPONENTS_DISPLAY} /usr/libexec/jamb-prompt
+Restart=on-failure
+RestartSec=200ms
+Slice=session.slice

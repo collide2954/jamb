@@ -1,6 +1,8 @@
-//! The memory of the installed programs that always run, which are the compositor, the bar and the notifications.
+//! The memory of the installed programs that always run: the compositor, the bar, the notifications, and the program that
+//! opens the dialogs for passwords.
 
 use std::fs;
+use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,6 +19,16 @@ const WINDOWS: usize = 10;
 /// graphics of Intel has its own compiler, so a laptop does not need this memory.
 const LLVM: &str = "/libLLVM";
 
+/// The program for the dialogs. systemd starts it in a session, so the compositor does not.
+struct Prompt(Child);
+
+impl Drop for Prompt {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[test]
 #[ignore = "It needs the installed packages, so packaging/memory.sh runs it"]
 fn the_programs_that_always_run_stay_below_the_limit() {
@@ -29,6 +41,8 @@ fn the_programs_that_always_run_stay_below_the_limit() {
         picture.pixel(960, 1070) == BLUE && picture.pixel(960, 10) != BLUE
     };
     assert_eq!(desktop.picture_with(started), None);
+
+    let prompt = Prompt(Command::new("/usr/libexec/jamb-prompt").spawn().unwrap());
 
     // The notifications load their fonts for the first panel, and keep them.
     desktop.press(&[SUPER, M]);
@@ -44,9 +58,9 @@ fn the_programs_that_always_run_stay_below_the_limit() {
     let _apps: Vec<App> = (1..=WINDOWS).map(open).collect();
     assert_eq!(desktop.picture_with(|picture| picture.area_of(GREEN).is_some()), None);
 
-    let used = settled(&desktop);
+    let used = settled(&desktop, &prompt);
     let names: Vec<&str> = used.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names, ["jamb-bar", "jamb-compositor", "jamb-notifications"]);
+    assert_eq!(names, ["jamb-bar", "jamb-compositor", "jamb-notifications", "jamb-prompt"]);
     let sum = used.iter().map(|(_, bytes)| bytes).sum::<u64>().div_ceil(1_000_000);
     let parts: Vec<String> =
         used.iter().map(|(name, bytes)| format!("{name} {}", bytes / 1_000_000)).collect();
@@ -56,9 +70,10 @@ fn the_programs_that_always_run_stay_below_the_limit() {
 }
 
 /// Measures all programs until their memory changes by less than a megabyte in a second.
-fn settled(desktop: &Desktop) -> Vec<(String, u64)> {
+fn settled(desktop: &Desktop, prompt: &Prompt) -> Vec<(String, u64)> {
     let measure = || -> Vec<(String, u64)> {
-        let programs = desktop.programs().into_iter();
+        let prompt = ("jamb-prompt".into(), prompt.0.id());
+        let programs = desktop.programs().into_iter().chain([prompt]);
         programs.map(|(name, process)| (name, memory(process))).collect()
     };
     let sum = |used: &[(String, u64)]| used.iter().map(|(_, bytes)| bytes).sum::<u64>();

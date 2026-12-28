@@ -1,6 +1,6 @@
 [Unit]
 Description=Jamb desktop
 BindsTo=graphical-session.target
-Wants=graphical-session-pre.target jamb-bar.service jamb-notifications.service xdg-desktop-autostart.target
+Wants=graphical-session-pre.target jamb-bar.service jamb-notifications.service jamb-prompt.service xdg-desktop-autostart.target
 After=graphical-session-pre.target
 Before=graphical-session.target xdg-desktop-autostart.target

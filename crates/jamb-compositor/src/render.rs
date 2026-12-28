@@ -178,6 +178,9 @@ fn content(
         .filter_map(move |surface| CropRenderElement::from_element(surface, scale, frame))
 }
 
+/// The opacity of the dark layer below a dialog that waits for an answer.
+const DIMNESS: f32 = 0.4;
+
 /// Covers an output with a color.
 fn area_of_color(id: &Id, size: Size<i32, Physical>, color: Color32F, opacity: f32) -> Element {
     // The next frame can have another opacity, and the renderer has to notice it.
@@ -217,6 +220,7 @@ pub struct Scene<'a> {
     drag_icon: Option<&'a WlSurface>,
     cover: &'a Id,
     shade: &'a Id,
+    dimness: &'a Id,
     background: &'a Background,
 }
 
@@ -259,9 +263,17 @@ impl Scene<'_> {
         }
         // A locked session is not only below the lock screen. It is not drawn at all.
         let visible = level < 1.0;
+        let dialog = self.overlay.as_deref().filter(|overlay| overlay.is_modal() && visible);
+        let dialog = dialog.and_then(Overlay::window).cloned();
+        let mut shade =
+            dialog.is_some().then(|| area_of_color(self.dimness, target, Color32F::BLACK, DIMNESS));
         for window in self.space.elements_for_output(&self.output).rev().filter(|_| visible) {
             if self.lock.is_some_and(|lock| lock.has(window)) {
                 continue;
+            }
+            // The dialog is the highest window.
+            if dialog.as_ref() != Some(window) {
+                elements.extend(shade.take());
             }
             let Some(location) = self.space.element_location(window) else {
                 continue;
@@ -291,6 +303,7 @@ impl Scene<'_> {
             }));
             elements.push(Element::Edge(edge.element(self.programs, frame, look)));
         }
+        elements.extend(shade);
         if visible {
             let picture = self.background.sharp(&self.output, target, scale);
             elements.extend(picture.map(Element::from));
@@ -327,6 +340,7 @@ impl Jamb {
             drag_icon: self.drag_icon.as_ref(),
             cover: &self.cover,
             shade: &self.shade,
+            dimness: &self.dimness,
             background: &self.background,
         };
         Some((&mut self.backend, scene))

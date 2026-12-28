@@ -50,6 +50,10 @@ impl Jamb {
         if self.is_locked() && !self.lock.as_ref().is_some_and(|lock| lock.has(window)) {
             return None;
         }
+        let modal = self.overlay.as_ref().filter(|overlay| overlay.is_modal());
+        if !self.is_locked() && modal.is_some_and(|overlay| overlay.window() != Some(window)) {
+            return None;
+        }
         let (surface, offset) =
             window.surface_under(at - origin.to_f64(), WindowSurfaceType::ALL)?;
         Some((surface, (offset + origin).to_f64()))

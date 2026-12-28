@@ -1,13 +1,14 @@
 //! The look of a panel.
 
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, button, column, container, mouse_area, row, space, text, text_input};
-use iced::{Background, Border, Center, Element, Fill, Padding, Shrink};
+use iced::widget::{Column, button, column, container, mouse_area, row, space, text};
+use iced::{Border, Center, Element, Fill, Padding, Shrink};
 use jamb_control::Level;
 use jamb_look::{
-    Color, Colors, ICON_SIZE, PANEL_WIDTH, RADIUS, RING_WIDTH, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE,
+    Color, Colors, ICON_SIZE, PANEL_WIDTH, RADIUS, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE,
     SPACE_GROUPS, SPACE_INSIDE, TEXT_SIZE,
 };
+use jamb_widgets::form::{Password, main_button, with_ring};
 use jamb_widgets::slider::slider;
 use jamb_widgets::{
     BOLD, Icon, LINE, WRAPPING, cut, fill, filled, flat, icon, line, measure, measure_bold,
@@ -182,36 +183,15 @@ impl Paint {
 
 /// The field below a network, in line with the names.
 fn password(field: &Field, colors: Colors) -> Element<'_, Message> {
-    let input = text_input("Password", &field.password)
-        .id(FIELD)
-        .secure(!field.is_shown)
-        .on_input(Message::Password)
-        .on_paste(Message::Password)
-        .on_submit(Message::Join)
-        .size(TEXT_SIZE)
-        .padding([0.0, SPACE])
-        .width(Fill)
-        .style(move |_, _| text_input::Style {
-            background: Background::Color(iced::Color::TRANSPARENT),
-            border: Border::default(),
-            icon: paint(colors.text),
-            placeholder: paint(colors.dim_text),
-            value: paint(colors.text),
-            selection: paint(colors.accent.with_opacity(0.3)),
-        });
-    let eye = if field.is_shown { Icon::EyeOff } else { Icon::Eye };
-    let eye = button(container(icon(eye)).center(Fill))
-        .padding(0)
-        .width(ROW_HEIGHT)
-        .height(ROW_HEIGHT - 2.0 * LINE)
-        .on_press(Message::ShowPassword)
-        .style(move |_, status| flat(colors, false, status));
-    let area = container(row![input, eye].align_y(Center)).center_y(ROW_HEIGHT).width(Fill).style(
-        move |_| container::Style {
-            border: Border::default().rounded(RADIUS).width(LINE).color(paint(colors.line)),
-            ..container::Style::default()
-        },
-    );
+    let area = Password {
+        id: FIELD,
+        placeholder: "Password".into(),
+        value: &field.password,
+        is_shown: field.is_shown,
+        on_input: Message::Password,
+        on_submit: Message::Join,
+        on_show: Some(Message::ShowPassword),
+    };
     let connect = button(container(text("Connect")).center_y(Fill))
         .padding([0.0, SPACE])
         .height(ROW_HEIGHT)
@@ -219,7 +199,9 @@ fn password(field: &Field, colors: Colors) -> Element<'_, Message> {
         .style(move |_, status| filled(false, colors, status));
     let start = ICON_SIZE + SPACE + SPACE_INSIDE;
     let padding = Padding::from(SPACE_INSIDE).left(start);
-    container(row![area, connect].spacing(SPACE).align_y(Center)).padding(padding).into()
+    container(row![area.view(colors), connect].spacing(SPACE).align_y(Center))
+        .padding(padding)
+        .into()
 }
 
 /// A row that only shows something.
@@ -336,23 +318,14 @@ pub fn question(question: &Question, windows: usize, colors: Colors) -> Element<
         .map(|code| container(text(code).size(CODE_SIZE)).center_x(Fill).align_bottom(CODE_HEIGHT));
     let (is_on_button, ring) = (question.is_on_button, question.shows_ring);
     let named = |name| button(container(text(name)).center_y(Fill)).padding([0.0, SPACE_GROUPS]);
-    let with_ring = move |style: button::Style, has_ring: bool| {
-        let border = style.border.rounded(RADIUS);
-        let ring = border.width(RING_WIDTH).color(paint(colors.accent));
-        button::Style { border: if has_ring { ring } else { border }, ..style }
-    };
-    let cancel = named("Cancel")
-        .height(ROW_HEIGHT)
-        .on_press(Message::Cancel)
-        .style(move |_, status| with_ring(filled(false, colors, status), ring && !is_on_button));
+    let cancel =
+        named("Cancel").height(ROW_HEIGHT).on_press(Message::Cancel).style(move |_, status| {
+            with_ring(filled(false, colors, status), ring && !is_on_button, colors)
+        });
     let color = if question.is_dangerous() { colors.danger_fill } else { colors.accent_fill };
     let confirm = question.button().map(|name| {
         named(name).height(ROW_HEIGHT).on_press(Message::Confirm).style(move |_, status| {
-            let pointed = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            let light = colors.fill_text.with_opacity(if pointed { 0.1 } else { 0.0 });
-            let style = fill(light.over(color));
-            let style = button::Style { text_color: paint(colors.fill_text), ..style };
-            with_ring(style, ring && is_on_button)
+            with_ring(main_button(color, colors, status), ring && is_on_button, colors)
         })
     });
     let buttons = row![space().width(Fill), cancel, confirm].spacing(SPACE).height(Shrink);

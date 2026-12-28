@@ -1,8 +1,8 @@
 //! The requests to logind that end the work with the computer.
+//!
+//! While another user is logged in, logind wants the password of an administrator, so a request can need a long time.
 
 use zbus::connection::Builder;
-
-use crate::connect;
 
 const PROGRAM: &str = "org.freedesktop.login1";
 const PATH: &str = "/org/freedesktop/login1";
@@ -22,9 +22,9 @@ pub fn power_off() -> zbus::Result<()> {
 
 fn call(method: &str) -> zbus::Result<()> {
     zbus::block_on(async {
-        let connection = connect(Builder::system()).await?;
-        // The argument false forbids a question for a password. A window for it does not exist yet.
-        connection.call_method(Some(PROGRAM), PATH, Some(MANAGER), method, &false).await?;
+        let connection = Builder::system().build().await?;
+        // The argument allows a question for a password.
+        connection.call_method(Some(PROGRAM), PATH, Some(MANAGER), method, &true).await?;
         Ok(())
     })
 }

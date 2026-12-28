@@ -1,8 +1,10 @@
 //! The parts in iced that the components of Jamb share.
 
 pub mod clock;
+pub mod form;
 pub mod level;
 pub mod outputs;
+mod progress;
 pub mod slider;
 pub mod status;
 
@@ -10,6 +12,7 @@ use std::sync::Mutex;
 use std::{process, thread};
 
 pub use lucide_icons::Icon;
+pub use progress::{LINE_HEIGHT, progress};
 
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{self, LineHeight, Paragraph as _, Shaping};

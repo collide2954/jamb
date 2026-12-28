@@ -1,9 +1,10 @@
-//! The launcher and the panels of the bar. One of them can be open, above all other windows and with the keyboard.
+//! The launcher, the panels of the bar and the dialogs of the desktop. One of them can be open, above all other windows and
+//! with the keyboard.
 
 use std::mem;
 use std::time::{Duration, Instant};
 
-use jamb_control::{BAR_HEIGHT, OpenPanel, Panel, SHARE};
+use jamb_control::{BAR_HEIGHT, OpenPanel, PROMPT, Panel, SHARE};
 use jamb_desk::{GAP, LINE};
 use smithay::backend::input::KeyState;
 use smithay::desktop::{PopupUngrabStrategy, Window};
@@ -35,6 +36,8 @@ pub enum Kind {
     Panel(OpenPanel),
     /// The question which screen or window an app can have. It opens without a request of the user.
     Share,
+    /// A question for a password. It also opens by itself, and only an answer closes it.
+    Prompt,
 }
 
 impl Kind {
@@ -43,6 +46,7 @@ impl Kind {
             Self::List(_) => LAUNCHER,
             Self::Panel(open) => open.panel.app_id(),
             Self::Share => SHARE,
+            Self::Prompt => PROMPT,
         }
     }
 }
@@ -64,7 +68,7 @@ impl Overlay {
     /// Returns true for the name of a window that can be an overlay.
     pub fn has_name(app_id: &str) -> bool {
         let is_panel = Panel::ALL.iter().any(|panel| panel.app_id() == app_id);
-        matches!(app_id, LAUNCHER | SHARE) || is_panel
+        matches!(app_id, LAUNCHER | SHARE | PROMPT) || is_panel
     }
 
     /// Returns the window as soon as it is on the screen.
@@ -75,8 +79,14 @@ impl Overlay {
     pub fn panel(&self) -> Option<&OpenPanel> {
         match &self.kind {
             Kind::Panel(panel) => Some(panel),
-            Kind::List(_) | Kind::Share => None,
+            Kind::List(_) | Kind::Share | Kind::Prompt => None,
         }
+    }
+
+    /// Returns true if the rest of the screen waits for an answer. A click or a key for another window would otherwise
+    /// close the dialog in the middle of a password.
+    pub fn is_modal(&self) -> bool {
+        self.kind == Kind::Prompt && self.shown
     }
 
     pub fn owns(&self, surface: &WlSurface) -> bool {
@@ -87,6 +97,9 @@ impl Overlay {
 impl Jamb {
     /// Opens a list or a panel. If it is open already, this closes it.
     pub fn toggle_overlay(&mut self, kind: Kind) {
+        if self.is_modal() {
+            return;
+        }
         let is_open = self.overlay.as_ref().is_some_and(|overlay| overlay.kind == kind);
         self.close_overlay();
         if is_open {
@@ -95,7 +108,7 @@ impl Jamb {
         let started = match &kind {
             Kind::List(list) => session::launch(self, *list),
             Kind::Panel(open) if open.panel != Panel::Clock => session::open(self, open.panel),
-            Kind::Panel(_) | Kind::Share => true,
+            Kind::Panel(_) | Kind::Share | Kind::Prompt => true,
         };
         if !started {
             return;
@@ -166,6 +179,18 @@ impl Jamb {
         self.queue_draw();
     }
 
+    pub fn is_modal(&self) -> bool {
+        self.overlay.as_ref().is_some_and(Overlay::is_modal)
+    }
+
+    /// Closes the launcher or a panel, because the session is about to lock. A question for a password stays, because an
+    /// app waits for its answer. The lock screen covers it.
+    pub fn leave_overlay(&mut self) {
+        if self.overlay.as_ref().is_some_and(|overlay| overlay.kind != Kind::Prompt) {
+            self.close_overlay();
+        }
+    }
+
     /// Closes a panel, but not the launcher.
     pub fn close_panel(&mut self) {
         if self.overlay.as_ref().is_some_and(|overlay| overlay.panel().is_some()) {
@@ -175,8 +200,9 @@ impl Jamb {
 
     /// Keeps a key for a window that is about to appear.
     pub fn keep_key(&mut self, code: Keycode, state: KeyState, time: u32) -> bool {
-        // The user does not expect the question about a share, and types for the window below it.
-        let waits = |overlay: &&mut Overlay| !overlay.shown && overlay.kind != Kind::Share;
+        // The user does not expect a dialog, and types for the window below it.
+        let is_expected = |kind: &Kind| !matches!(kind, Kind::Share | Kind::Prompt);
+        let waits = |overlay: &&mut Overlay| !overlay.shown && is_expected(&overlay.kind);
         let Some(overlay) = self.overlay.as_mut().filter(waits) else {
             return false;
         };
@@ -187,9 +213,15 @@ impl Jamb {
     /// Takes a new window of a component that has the name of an overlay.
     pub fn adopt_overlay(&mut self, window: &Window, app_id: &str) {
         window.override_z_index(LAYER);
-        if app_id == SHARE && !self.is_locked() {
+        let dialog = match app_id {
+            // The app gets a refusal, and can ask again.
+            SHARE if !self.is_locked() && !self.is_modal() => Some(Kind::Share),
+            PROMPT => Some(Kind::Prompt),
+            _ => None,
+        };
+        if let Some(kind) = dialog {
             self.close_overlay();
-            self.open_overlay(Kind::Share, Some(window.clone()));
+            self.open_overlay(kind, Some(window.clone()));
             self.report();
             return;
         }
@@ -232,6 +264,9 @@ impl Jamb {
         self.place_overlay();
         if first {
             self.focus_keyboard();
+            if self.is_modal() {
+                self.refresh_pointer();
+            }
             let keys = self.overlay.as_mut().map(|overlay| mem::take(&mut overlay.keys));
             for (code, state, time) in keys.into_iter().flatten() {
                 self.key(code, state, time);
@@ -259,7 +294,7 @@ impl Jamb {
         };
         let width = window.geometry().size.w;
         let x = match overlay.kind {
-            Kind::List(_) | Kind::Share => area.x + (area.w - width) / 2,
+            Kind::List(_) | Kind::Share | Kind::Prompt => area.x + (area.w - width) / 2,
             Kind::Panel(_) => area.right() - GAP - LINE - width,
         };
         self.space.map_element(window, (x, area.y + BAR_HEIGHT + GAP + LINE), false);

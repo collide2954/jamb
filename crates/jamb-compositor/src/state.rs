@@ -101,6 +101,7 @@ pub struct Jamb {
     pub cover: Id,
     /// The identity of the dark layer over a dimmed screen.
     pub shade: Id,
+    pub dimness: Id,
     /// The number of lock screens that this session has started.
     pub locks: u64,
     pub next_id: WindowId,
@@ -261,6 +262,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         captures,
         cover: Id::new(),
         shade: Id::new(),
+        dimness: Id::new(),
         locks: 0,
         next_id: 1,
         _seat: seat,

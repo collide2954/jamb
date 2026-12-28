@@ -27,6 +27,9 @@ pub enum Scheme {
 /// The app ID of the window in which the user chooses a screen or a window for an app.
 pub const SHARE: &str = "jamb-share";
 
+/// The app ID of the dialog in which the user types a password for a program.
+pub const PROMPT: &str = "jamb-prompt";
+
 /// The app ID of a card with a notification.
 pub const CARD: &str = "jamb-card";
 

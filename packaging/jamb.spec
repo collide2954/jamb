@@ -41,6 +41,7 @@ Requires:       jamb-launcher = %{version}-%{release}
 Requires:       jamb-lock = %{version}-%{release}
 Requires:       jamb-notifications = %{version}-%{release}
 Requires:       jamb-portal = %{version}-%{release}
+Requires:       jamb-prompt = %{version}-%{release}
 Requires:       dbus-tools
 Recommends:     ptyxis
 Recommends:     xdg-desktop-portal-gtk
@@ -128,6 +129,15 @@ Requires:       xdg-desktop-portal
 An app that wants to share a screen or a window gets it only after a question to
 the user. The pictures go to the app through PipeWire.
 
+%package prompt
+Summary:        Password dialog of Jamb
+Requires:       adwaita-sans-fonts
+Requires:       polkit
+
+%description prompt
+The dialog asks for a password when a program needs the rights of an
+administrator, or a password of the keyring, of an SSH key or of GnuPG.
+
 %prep
 %autosetup -a1
 %cargo_prep -v vendor
@@ -149,9 +159,10 @@ install -Dpm 0755 target/rpm/jamb-lock %{buildroot}%{_libexecdir}/jamb-lock
 install -Dpm 0644 data/jamb-lock.pam %{buildroot}%{_prefix}/lib/pam.d/jamb-lock
 install -Dpm 0755 target/rpm/jamb-notifications %{buildroot}%{_libexecdir}/jamb-notifications
 install -Dpm 0755 target/rpm/jamb-portal %{buildroot}%{_libexecdir}/jamb-portal
+install -Dpm 0755 target/rpm/jamb-prompt %{buildroot}%{_libexecdir}/jamb-prompt
 install -Dpm 0755 data/jamb-session %{buildroot}%{_bindir}/jamb-session
 install -Dpm 0644 data/jamb.desktop -t %{buildroot}%{_datadir}/wayland-sessions
-install -Dpm 0644 data/jamb.target data/jamb-bar.service data/jamb-notifications.service data/jamb-portal.service -t %{buildroot}%{_userunitdir}
+install -Dpm 0644 data/jamb.target data/jamb-bar.service data/jamb-notifications.service data/jamb-portal.service data/jamb-prompt.service -t %{buildroot}%{_userunitdir}
 install -Dpm 0644 data/jamb-portals.conf -t %{buildroot}%{_datadir}/xdg-desktop-portal
 install -Dpm 0644 data/jamb.portal -t %{buildroot}%{_datadir}/xdg-desktop-portal/portals
 install -Dpm 0644 data/org.freedesktop.impl.portal.desktop.jamb.service -t %{buildroot}%{_datadir}/dbus-1/services
@@ -167,6 +178,7 @@ nm --demangle %{buildroot}%{_libexecdir}/jamb-launcher | grep -q ' jamb_launcher
 nm --demangle %{buildroot}%{_libexecdir}/jamb-lock | grep -q ' jamb_lock::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-notifications | grep -q ' jamb_notifications::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-portal | grep -q ' jamb_portal::main$'
+nm --demangle %{buildroot}%{_libexecdir}/jamb-prompt | grep -q ' jamb_prompt::main$'
 
 %files
 %license LICENSE
@@ -233,6 +245,15 @@ nm --demangle %{buildroot}%{_libexecdir}/jamb-portal | grep -q ' jamb_portal::ma
 %{_userunitdir}/jamb-portal.service
 %{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.jamb.service
 %{_datadir}/xdg-desktop-portal/portals/jamb.portal
+
+%files prompt
+%license LICENSE
+%license LICENSE.dependencies
+%license cargo-vendor.txt
+%license LICENSE.iced
+%license LICENSE.lucide
+%{_libexecdir}/jamb-prompt
+%{_userunitdir}/jamb-prompt.service
 
 %changelog
 * Sun Dec 27 2026 collide2954 <collide2954@users.noreply.github.com> - 2026.12.0-1

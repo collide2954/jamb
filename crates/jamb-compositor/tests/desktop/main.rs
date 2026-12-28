@@ -13,7 +13,7 @@ use std::{fs, thread};
 
 use app::{App, Event};
 use desktop::{BLUE, Desktop, GREEN, RED};
-use jamb_control::{CARD, Command, Device, LEVEL, Level, Panel, SHARE, Scheme, Sharing};
+use jamb_control::{CARD, Command, Device, LEVEL, Level, PROMPT, Panel, SHARE, Scheme, Sharing};
 use rustix::process::{Pid, Signal, kill_process};
 use viewer::Viewer;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason;
@@ -1184,6 +1184,72 @@ fn the_question_about_a_share_opens_by_itself_and_takes_no_earlier_key() {
     desktop.wait(|state| state.locked);
     let question = App::open_part(&desktop, SHARE, BLUE, (400, 100));
     assert_eq!(question.events, [Event::Close]);
+}
+
+#[test]
+fn a_dialog_for_a_password_waits_for_its_answer() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    app.wait(|event| *event == Event::Focus(true));
+    let bright = desktop.picture();
+    let mut dialog = App::open_part(&desktop, PROMPT, BLUE, (400, 100));
+    dialog.wait(|event| *event == Event::Focus(true));
+    let picture = desktop.picture();
+    assert_eq!(picture.area_of(BLUE), Some((200, 35, 400, 100)));
+    // The rest of the screen is darker.
+    for (x, y) in [(100, 100), (700, 500), (400, 10)] {
+        let sum = |picture: &desktop::Picture| -> i32 {
+            picture.pixel(x, y).iter().map(|part| i32::from(*part)).sum()
+        };
+        assert!(sum(&picture) < sum(&bright) * 3 / 4, "{x} {y}");
+    }
+
+    // No click and no key changes something else.
+    desktop.pointer(100, 200);
+    desktop.click(BUTTON_LEFT);
+    desktop.press(&[SUPER, SPACE]);
+    desktop.press(&[SUPER, M]);
+    desktop.press(&[SUPER, Q]);
+    desktop.press(&[SUPER, DIGIT_2]);
+    desktop.press(&[DOWN]);
+    dialog.wait(|event| *event == Event::Key(DOWN, true));
+    let state = desktop.wait(|_| true);
+    assert_eq!((state.outputs[0].workspace, &state.panel), (1, &None));
+    let is_quiet = |event: &Event| !matches!(event, Event::Close | Event::Button(..));
+    assert!(app.events.iter().chain(&dialog.events).all(is_quiet));
+    let share = App::open_part(&desktop, SHARE, GREEN, (400, 100));
+    assert_eq!(share.events, [Event::Close]);
+    assert_eq!(desktop.picture().area_of(BLUE), Some((200, 35, 400, 100)));
+
+    drop(dialog);
+    app.wait(|event| *event == Event::Focus(true));
+    let p = desktop.request_picture();
+    thread::sleep(Duration::from_secs(1));
+    fs::copy(p, "/target/dbg.png").unwrap();
+    assert_eq!(desktop.picture().pixel(100, 100), RED);
+}
+
+#[test]
+fn a_dialog_for_a_password_comes_back_after_the_lock_screen() {
+    let mut desktop = Desktop::start_with(800, 600, "motion = false", "");
+    let mut dialog = App::open_part(&desktop, PROMPT, BLUE, (400, 100));
+    dialog.wait(|event| *event == Event::Focus(true));
+    let screen = lock(&mut desktop);
+    dialog.wait(|event| *event == Event::Focus(false));
+    assert_eq!(desktop.picture().area_of(BLUE), None);
+    desktop.end_lock_screen("unlock\n");
+    dialog.wait(|event| *event == Event::Focus(true));
+    assert_eq!(desktop.picture().area_of(BLUE), Some((200, 35, 400, 100)));
+    drop((dialog, screen));
+    desktop.wait(|state| !state.locked);
+
+    // A request during the lock also waits.
+    let _screen = lock(&mut desktop);
+    let mut dialog = App::open_part(&desktop, PROMPT, BLUE, (400, 100));
+    assert_eq!(desktop.picture().area_of(BLUE), None);
+    assert!(!dialog.events.contains(&Event::Focus(true)));
+    desktop.end_lock_screen("unlock\n");
+    dialog.wait(|event| *event == Event::Focus(true));
 }
 
 #[test]

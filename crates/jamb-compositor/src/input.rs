@@ -116,7 +116,8 @@ impl Jamb {
     }
 
     pub fn run(&mut self, action: Action) {
-        if self.is_locked() && !action.works_locked() {
+        let is_blocked = self.is_locked() || (self.is_modal() && action != Action::Lock);
+        if is_blocked && !action.works_locked() {
             return;
         }
         match action {
@@ -189,7 +190,7 @@ impl Jamb {
     /// Moves the pointer to a position inside an output.
     pub fn point(&mut self, to: Point<f64, Logical>, time: u32) {
         let focus = self.surface_at(to);
-        let edge = if focus.is_none() { self.edge_at(to) } else { None };
+        let edge = if focus.is_none() && !self.is_modal() { self.edge_at(to) } else { None };
         let pointer = self.pointer.clone();
         let event = MotionEvent { location: to, serial: SERIAL_COUNTER.next_serial(), time };
         let uncovered = focus.is_none();
@@ -227,6 +228,9 @@ impl Jamb {
             if window.is_some() && window.as_ref() == overlay.window() {
                 pointer.button(self, &event);
                 pointer.frame(self);
+                return;
+            }
+            if overlay.is_modal() {
                 return;
             }
             // A click beside the launcher or a panel closes it. The bar closes a panel itself, because the same click

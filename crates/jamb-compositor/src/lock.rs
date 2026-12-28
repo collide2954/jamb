@@ -125,7 +125,7 @@ impl Jamb {
             shown: BTreeSet::new(),
         });
         self.end_grabs();
-        self.close_overlay();
+        self.leave_overlay();
         self.drag_icon = None;
         self.cursor = CursorImageStatus::default_named();
         self.start_lock_screen();

@@ -25,6 +25,7 @@ permits forks.
 | `jamb-lock` | The lock screen, which checks the password with PAM |
 | `jamb-notifications` | The cards with notifications, and the panel of the clock with the month and the list |
 | `jamb-portal` | The backend for `xdg-desktop-portal`, which shares a screen or a window with an app through PipeWire |
+| `jamb-prompt` | The dialog for the passwords of administrators, the keyring, SSH keys and GnuPG |
 
 `third-party/iced` has the changed crates of iced, with a patch and a reason for each change.
 
@@ -39,8 +40,8 @@ podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 
 `jamb-compositor --window` runs in a window of another desktop, and `packaging/build.sh` makes the RPM packages.
 
-The compositor, the bar and the notifications may use 200 MB together, with ten open windows. `packaging/memory.sh`
-measures the packages, and CI fails above the limit.
+The compositor, the bar, the notifications and the program that waits for password requests may use 200 MB together, with
+ten open windows. `packaging/memory.sh` measures the packages, and CI fails above the limit.
 
 ## Try it in a window
 
@@ -71,6 +72,16 @@ paired device.
 
 The change between light and dark also reaches the apps, through the setting `color-scheme` of GNOME. A GNOME session of
 the same user has the same setting.
+
+## Passwords
+
+A dialog opens when a program needs the rights of an administrator, or a password of the keyring, of an SSH key or of
+GnuPG. It names the program that needs the password. The rest of the screen is dark and does nothing until the dialog
+closes, and Escape cancels it. It stays open behind the lock screen.
+
+The dialog replaces the one of GNOME Shell, and uses the same services: `polkit` for the rights, and
+`org.gnome.keyring.SystemPrompter` for the other passwords. While Jamb runs in a window of another desktop, that desktop
+shows its own dialogs. The keyring does not say which app wants a password, so the dialog names only the keyring.
 
 ## X11 apps
 

@@ -130,7 +130,7 @@ fn main() -> Result<()> {
     let (changes, receiver) = channel();
     let (reports, reported) = mpsc::unbounded();
     let sent = reports.clone();
-    thread::spawn(move || {
+    let worker = thread::spawn(move || {
         change::run(&receiver, |report| _ = sent.unbounded_send(Message::Report(report)));
     });
 
@@ -159,6 +159,8 @@ fn main() -> Result<()> {
         .style(Controls::style)
         .subscription(|_| event::listen_with(shortcut))
         .run()?;
+    // A question for a password closes the panel, and logind forgets a request without its program.
+    let _ = worker.join();
     Ok(())
 }
 

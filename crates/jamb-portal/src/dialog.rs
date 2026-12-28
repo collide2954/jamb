@@ -1,14 +1,15 @@
 //! The window in which the user chooses a screen or a window for an app.
 
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, button, checkbox, column, container, row, space, text};
-use iced::{Alignment, Border, Element, Fill, Font, Size};
+use iced::widget::{Column, button, column, container, row, space, text};
+use iced::{Alignment, Border, Element, Fill, Size};
 use jamb_apps::{App, name_of};
 use jamb_control::State;
 use jamb_look::{
     Colors, HEADER_HEIGHT, RADIUS, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE, SPACE_GROUPS, SPACE_INSIDE,
     TEXT_SIZE,
 };
+use jamb_widgets::form::{check, main_button};
 use jamb_widgets::{BOLD, Icon, LINE, cut, fill, filled, flat, icon, line, measure, paint, scroll};
 
 use crate::source::{self, Kinds, Source};
@@ -144,7 +145,12 @@ impl Dialog {
     fn foot(&self, colors: Colors) -> Element<'_, Action> {
         let remember = self.remember.map(|remember| {
             let keys = text("Space").size(SMALL_TEXT_SIZE).color(paint(colors.dim_text));
-            row![check(remember, colors), keys].spacing(SPACE).align_y(Alignment::Center)
+            row![
+                check("Remember this choice", remember, Some(Action::Remember), false, colors),
+                keys
+            ]
+            .spacing(SPACE)
+            .align_y(Alignment::Center)
         });
         let named = |name| {
             let label = container(text(name)).center_y(Fill);
@@ -155,7 +161,7 @@ impl Dialog {
             .style(move |_, status| filled(false, colors, status));
         let share = named("Share")
             .on_press_maybe(self.chosen.is_some().then_some(Action::Share))
-            .style(move |_, status| main_button(colors, status));
+            .style(move |_, status| main_button(colors.accent_fill, colors, status));
         let foot = row![remember, space().width(Fill), cancel, share].spacing(SPACE);
         container(foot.align_y(Alignment::Center)).padding(SPACE).into()
     }
@@ -189,49 +195,6 @@ impl Row {
                 button::Style { text_color: paint(color), border, ..style }
             })
     }
-}
-
-fn check<'a>(checked: bool, colors: Colors) -> Element<'a, Action> {
-    checkbox(checked)
-        .label("Remember this choice")
-        .size(jamb_look::ICON_SIZE)
-        .spacing(SPACE)
-        .text_size(TEXT_SIZE)
-        .icon(checkbox::Icon {
-            font: Font::with_name("lucide"),
-            code_point: char::from(Icon::Check),
-            size: None,
-            line_height: text::LineHeight::Relative(1.0),
-            shaping: text::Shaping::Basic,
-        })
-        .on_toggle(|_| Action::Remember)
-        .style(move |_, _| {
-            let (background, border) = if checked {
-                (colors.accent_fill, colors.accent_fill)
-            } else {
-                (colors.surface, colors.dim_text)
-            };
-            checkbox::Style {
-                background: paint(background).into(),
-                icon_color: paint(colors.fill_text),
-                border: Border::default().rounded(RADIUS).width(1).color(paint(border)),
-                text_color: Some(paint(colors.text)),
-            }
-        })
-        .into()
-}
-
-/// The look of the main button. It is gray until the user has chosen a row.
-fn main_button(colors: Colors, status: button::Status) -> button::Style {
-    let border = Border::default().rounded(RADIUS);
-    if status == button::Status::Disabled {
-        let text_color = paint(colors.dim_text);
-        return button::Style { text_color, border, ..fill(colors.selected) };
-    }
-    let pointed = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let light = colors.fill_text.with_opacity(if pointed { 0.1 } else { 0.0 });
-    let color = light.over(colors.accent_fill);
-    button::Style { text_color: paint(colors.fill_text), border, ..fill(color) }
 }
 
 #[expect(clippy::cast_precision_loss, reason = "The number of rows is small")]

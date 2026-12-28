@@ -1,0 +1,36 @@
+[package]
+name = "jamb-prompt"
+description = "The password dialog of Jamb for the keyring and for administrator rights"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aes = "0.9.4"
+anyhow.workspace = true
+base64 = "0.23.1"
+cbc = { version = "0.2.1", features = ["alloc"] }
+crypto-bigint = "0.7.12"
+futures.workspace = true
+getrandom = "0.4.4"
+hkdf = "0.13.0"
+iced.workspace = true
+jamb-apps.workspace = true
+jamb-control.workspace = true
+jamb-look.workspace = true
+jamb-widgets.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"
+uzers.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
