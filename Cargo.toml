@@ -20,6 +20,7 @@ jamb-apps = { path = "crates/jamb-apps" }
 jamb-control = { path = "crates/jamb-control" }
 jamb-desk = { path = "crates/jamb-desk" }
 jamb-look = { path = "crates/jamb-look" }
+jamb-sound = { path = "crates/jamb-sound" }
 jamb-status = { path = "crates/jamb-status" }
 jamb-widgets = { path = "crates/jamb-widgets" }
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }

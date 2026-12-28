@@ -1,0 +1,23 @@
+[package]
+name = "jamb-controls"
+description = "The panels of Jamb for the sound and the power"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+iced.workspace = true
+jamb-control.workspace = true
+jamb-look.workspace = true
+jamb-sound.workspace = true
+jamb-status.workspace = true
+jamb-widgets.workspace = true
+zbus.workspace = true
+
+[lints]
+workspace = true

@@ -17,8 +17,10 @@ permits forks.
 | `jamb-widgets` | The parts in iced that the components share |
 | `jamb-apps` | The apps on the computer, from their desktop files |
 | `jamb-compositor` | The compositor on Smithay |
-| `jamb-bar` | The bar with the workspaces, the window names and the clock |
-| `jamb-status` | The battery, the network and the music for the bar and the lock screen |
+| `jamb-bar` | The bar with the workspaces, the window names, the sound, the battery and the clock |
+| `jamb-controls` | The panels for the sound and for the power with the screen |
+| `jamb-sound` | The sound devices and the apps that play, from PipeWire |
+| `jamb-status` | The battery, the power mode, the brightness, the network and the music |
 | `jamb-launcher` | The launcher, the window list and the key list |
 | `jamb-lock` | The lock screen, which checks the password with PAM |
 | `jamb-notifications` | The cards with notifications, and the panel of the clock with the month and the list |
@@ -53,6 +55,18 @@ toolbox run -c jamb dbus-run-session jamb-compositor
 GNOME asks whether Jamb may have all shortcuts, and Super+Esc returns them to GNOME. The launcher lists only the apps in
 the toolbox. The account there has no password, so any text opens the lock screen. Super+Shift+Esc closes the window.
 
+## Panels
+
+A click on an icon in the bar opens its panel. The arrow keys move in it and change a level by 5%, Enter does the
+selected row, and Escape closes the panel.
+
+- **Sound:** the volume, the output and the microphone, and the volume of each app that plays.
+- **Power:** the battery, the brightness and the power mode, and the switches for the dark colors and for a screen that
+  stays on. Lock, suspend, log out, restart and power off are below them.
+
+The change between light and dark also reaches the apps, through the setting `color-scheme` of GNOME. A GNOME session of
+the same user has the same setting.
+
 ## X11 apps
 
 Some apps support only X11. Their windows appear like all others, through
@@ -67,6 +81,7 @@ about 32 MB. X11 apps can read the keys of each other, but not those of Wayland 
 | Super+Tab | List the windows |
 | Super+/ | List all keys |
 | Super+M | List the notifications |
+| Super+D | Change between light and dark |
 | Super+Enter | Open a terminal |
 | Super+Q | Close the window |
 | Super+N | Hide the window |

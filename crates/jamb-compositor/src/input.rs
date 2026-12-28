@@ -142,6 +142,10 @@ impl Jamb {
                 }
                 return;
             }
+            Action::Scheme => {
+                self.change_scheme();
+                return;
+            }
             Action::LogOut => {
                 self.signal.stop();
                 return;

@@ -41,6 +41,8 @@ pub struct Idle {
     sleeps: bool,
     kept_by_system: bool,
     kept_by_app: bool,
+    /// The user keeps the screen on.
+    pub awake: bool,
     /// The surfaces that keep the screen on as long as they are visible.
     surfaces: Vec<WlSurface>,
     orders: Option<UnboundedSender<Order>>,
@@ -57,6 +59,7 @@ impl Idle {
             sleeps: false,
             kept_by_system: false,
             kept_by_app: false,
+            awake: false,
             surfaces: Vec::new(),
             orders: None,
         }
@@ -161,6 +164,13 @@ impl Jamb {
         }
     }
 
+    /// Keeps the screen on without input, or stops this.
+    pub fn set_awake(&mut self, awake: bool) {
+        self.idle.awake = awake;
+        self.plan_idle();
+        self.report();
+    }
+
     /// Lets the computer sleep as soon as each screen shows the lock screen.
     pub fn finish_sleep(&mut self) {
         if self.idle.off || !self.is_locked() || self.shows_lock_everywhere() {
@@ -206,8 +216,10 @@ impl Jamb {
         }
         self.idle.surfaces.retain(Resource::is_alive);
         // The other side of a call can still watch, even without input here.
-        let kept =
-            self.idle.kept_by_system || self.idle.kept_by_app || self.captures.sharing().is_some();
+        let kept = self.idle.kept_by_system
+            || self.idle.kept_by_app
+            || self.idle.awake
+            || self.captures.sharing().is_some();
         if !self.is_locked() && (kept || self.shows_keeper()) {
             // The time starts again when the last program lets the screen dim.
             self.idle.since = Instant::now();

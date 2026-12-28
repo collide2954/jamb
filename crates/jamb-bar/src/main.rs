@@ -7,10 +7,12 @@ use iced::futures::channel::mpsc::UnboundedReceiver;
 use iced::widget::text::Wrapping;
 use iced::widget::{Space, button, column, container, mouse_area, responsive, row, space, text};
 use iced::{Alignment, Element, Fill, Size, Task, Theme, theme, window};
-use jamb_control::{BAR_HEIGHT, Command, Panel, Sender, State, Window};
+use jamb_control::{BAR_HEIGHT, Command, Device, Level, Panel, Sender, State, Window};
 use jamb_look::{Colors, SPACE, SPACE_INSIDE, TEXT_SIZE, colors};
+use jamb_sound::Sound;
+use jamb_status::battery::{self, Battery};
 use jamb_widgets::outputs::Windows;
-use jamb_widgets::{Icon, clock, cut, flat, icon, measure, paint};
+use jamb_widgets::{Icon, clock, cut, flat, icon, measure, paint, status};
 
 /// The height of the bar above its line.
 #[expect(clippy::cast_precision_loss, reason = "The height is a small number")]
@@ -21,6 +23,8 @@ struct Bar {
     sender: Sender,
     state: State,
     clock: String,
+    sound: Sound,
+    battery: Option<Battery>,
     bars: Windows,
 }
 
@@ -30,6 +34,8 @@ enum Message {
     /// The compositor has ended.
     End,
     Minute,
+    Sound(Sound),
+    Battery(Option<Battery>),
     Send(Command),
     Opened,
 }
@@ -57,10 +63,14 @@ impl Bar {
             sender,
             state: State::default(),
             clock: model::time(clock::now()),
+            sound: Sound::default(),
+            battery: None,
             bars: Windows::new("jamb-bar", Size::new(1280.0, HEIGHT + 1.0)),
         };
         let minutes = Task::run(clock::minutes(), |()| Message::Minute);
-        (bar, Task::batch([Task::stream(states), minutes]))
+        let sound = Task::run(jamb_sound::watch(), Message::Sound);
+        let battery = Task::run(battery::watch(), Message::Battery);
+        (bar, Task::batch([Task::stream(states), minutes, sound, battery]))
     }
 
     fn title(&self, bar: window::Id) -> String {
@@ -85,6 +95,14 @@ impl Bar {
             Message::End => iced::exit(),
             Message::Minute => {
                 self.clock = model::time(clock::now());
+                Task::none()
+            }
+            Message::Sound(sound) => {
+                self.sound = sound;
+                Task::none()
+            }
+            Message::Battery(battery) => {
+                self.battery = battery;
                 Task::none()
             }
             Message::Send(command) => {
@@ -117,30 +135,57 @@ impl Bar {
             row(windows.into_iter().map(|window| name(window, width, colors))).into()
         });
         let sharing = self.state.sharing.map(|_| stop_sharing(colors));
-        let content =
-            row![row(workspaces), Space::new().width(SPACE), names, sharing, self.clock(output)]
-                .height(HEIGHT)
-                .align_y(Alignment::Center);
+        let panels = row![self.sound(output), self.power(output), self.clock(output)];
+        let content = row![row(workspaces), Space::new().width(SPACE), names, sharing, panels]
+            .height(HEIGHT)
+            .align_y(Alignment::Center);
         let line =
             container(space()).width(Fill).height(1).style(move |_| paint(colors.line).into());
         column![content, line].into()
     }
 
-    /// The clock with the number of new notifications. A click opens or closes its panel.
+    /// The volume, as long as there is a device for the sound.
+    fn sound(&self, output: &str) -> Option<Element<'_, Message>> {
+        let node = self.sound.output()?;
+        let level = Level { of: Device::Sound, percent: node.percent, muted: node.muted };
+        Some(self.panel(Panel::Sound, output, icon(status::level(level)).into()))
+    }
+
+    /// The battery in percent, and a mark while the user keeps the screen on.
+    fn power(&self, output: &str) -> Element<'_, Message> {
+        let awake = self.state.awake.then(|| icon(Icon::Coffee));
+        let battery = self.battery.map(|battery| {
+            row![icon(status::battery(battery)), text(format!("{}%", battery.percent))]
+                .spacing(SPACE_INSIDE)
+                .align_y(Alignment::Center)
+        });
+        let power = self.battery.is_none().then(|| icon(Icon::Power));
+        let content = row![awake, battery, power].spacing(SPACE).align_y(Alignment::Center);
+        self.panel(Panel::Power, output, content.into())
+    }
+
+    /// The clock with the number of new notifications.
     fn clock(&self, output: &str) -> Element<'_, Message> {
         let unread = model::unread(&self.state);
         let new = (unread > 0).then(|| {
             row![icon(Icon::Bell), text(unread)].spacing(SPACE_INSIDE).align_y(Alignment::Center)
         });
         let content = row![new, text(&self.clock)].spacing(SPACE).align_y(Alignment::Center);
-        let command = Command::Panel { panel: Panel::Clock, output: output.to_owned() };
-        item(
-            container(content).padding([0.0, SPACE]).into(),
-            self.colors(),
-            model::shows_panel(&self.state, Panel::Clock, output),
-        )
-        .on_press(Message::Send(command))
-        .into()
+        self.panel(Panel::Clock, output, content.into())
+    }
+
+    /// An item that opens its panel with a click, or closes it.
+    fn panel<'a>(
+        &self,
+        panel: Panel,
+        output: &str,
+        content: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let command = Command::Panel { panel, output: output.to_owned() };
+        let is_open = model::shows_panel(&self.state, panel, output);
+        item(container(content).padding([0.0, SPACE]).into(), self.colors(), is_open)
+            .on_press(Message::Send(command))
+            .into()
     }
 }
 

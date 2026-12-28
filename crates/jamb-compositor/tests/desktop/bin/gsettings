@@ -1,0 +1,3 @@
+#!/bin/sh
+# Takes the place of gsettings, and writes each call into a file of the test.
+echo "$*" >>"$JAMB_TEST/gsettings"

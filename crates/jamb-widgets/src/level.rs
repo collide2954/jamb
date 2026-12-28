@@ -2,11 +2,10 @@
 
 use iced::widget::{Space, container, row, space, stack, text};
 use iced::{Alignment, Border, Center, Element, Fill, FillPortion, Size};
-use jamb_control::{Device, Level};
+use jamb_control::Level;
 use jamb_look::{Colors, ICON_SIZE, SPACE};
-use lucide_icons::Icon;
 
-use crate::{icon, measure, paint};
+use crate::{icon, measure, paint, status};
 
 /// The size of the card.
 pub const SIZE: Size = Size::new(240.0, ICON_SIZE + 2.0 * SPACE);
@@ -33,7 +32,7 @@ pub fn card<'a, Message: 'a>(level: Level, colors: Colors) -> Element<'a, Messag
     let number = text(format!("{}%", level.percent)).color(paint(color));
     let widest = measure("100%", jamb_look::TEXT_SIZE).ceil();
     let content = row![
-        container(icon(shape(level)).color(paint(color))).center_x(ICON_SIZE),
+        container(icon(status::level(level)).color(paint(color))).center_x(ICON_SIZE),
         stack![line(colors.selected), filled].width(Fill),
         number.width(widest).align_x(Alignment::End),
     ];
@@ -43,37 +42,4 @@ pub fn card<'a, Message: 'a>(level: Level, colors: Colors) -> Element<'a, Messag
         .height(SIZE.height)
         .align_y(Center)
         .into()
-}
-
-const fn shape(level: Level) -> Icon {
-    match (level.of, level.percent) {
-        (Device::Sound, _) if level.muted => Icon::VolumeX,
-        (Device::Sound, 0) => Icon::Volume,
-        (Device::Sound, 1..50) => Icon::Volume1,
-        (Device::Sound, _) => Icon::Volume2,
-        (Device::Microphone, _) if level.muted => Icon::MicOff,
-        (Device::Microphone, _) => Icon::Mic,
-        (Device::Screen, _) => Icon::Sun,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_icon_shows_the_device_and_its_state() {
-        for (of, percent, muted, expected) in [
-            (Device::Sound, 0, false, Icon::Volume),
-            (Device::Sound, 45, false, Icon::Volume1),
-            (Device::Sound, 130, false, Icon::Volume2),
-            (Device::Sound, 45, true, Icon::VolumeX),
-            (Device::Microphone, 45, false, Icon::Mic),
-            (Device::Microphone, 45, true, Icon::MicOff),
-            (Device::Screen, 5, false, Icon::Sun),
-        ] {
-            let shape = shape(Level { of, percent, muted });
-            assert_eq!(char::from(shape), char::from(expected), "{of:?} {percent} {muted}");
-        }
-    }
 }

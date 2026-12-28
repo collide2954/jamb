@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, process, thread};
 
+use jamb_control::Panel;
+
 use crate::backend::Kind;
 use crate::settings::List;
 use crate::state::{Jamb, Sockets};
@@ -75,6 +77,17 @@ pub fn launch(jamb: &Jamb, list: List) -> bool {
         List::Keys => _ = launcher.arg("keys"),
     }
     run(launcher);
+    true
+}
+
+/// Starts the program for a panel. The result is false if it is not installed.
+pub fn open(jamb: &Jamb, panel: Panel) -> bool {
+    let Some(mut controls) = component(jamb, "jamb-controls", "JAMB_CONTROLS") else {
+        tracing::warn!("The panels are not installed");
+        return false;
+    };
+    controls.arg(panel.name());
+    run(controls);
     true
 }
 

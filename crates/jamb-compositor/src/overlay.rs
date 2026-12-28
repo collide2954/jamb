@@ -3,7 +3,7 @@
 use std::mem;
 use std::time::{Duration, Instant};
 
-use jamb_control::{BAR_HEIGHT, OpenPanel, PANEL, SHARE};
+use jamb_control::{BAR_HEIGHT, OpenPanel, Panel, SHARE};
 use jamb_desk::{GAP, LINE};
 use smithay::backend::input::KeyState;
 use smithay::desktop::{PopupUngrabStrategy, Window};
@@ -31,7 +31,7 @@ const PATIENCE: Duration = Duration::from_secs(1);
 pub enum Kind {
     /// A list of the launcher, which starts for it.
     List(List),
-    /// A panel of a component that always runs and reads the state.
+    /// A panel. The notifications always run and read the state, and a program starts for each other panel.
     Panel(OpenPanel),
     /// The question which screen or window an app can have. It opens without a request of the user.
     Share,
@@ -41,7 +41,7 @@ impl Kind {
     const fn app_id(&self) -> &'static str {
         match self {
             Self::List(_) => LAUNCHER,
-            Self::Panel(_) => PANEL,
+            Self::Panel(open) => open.panel.app_id(),
             Self::Share => SHARE,
         }
     }
@@ -63,7 +63,8 @@ pub struct Overlay {
 impl Overlay {
     /// Returns true for the name of a window that can be an overlay.
     pub fn has_name(app_id: &str) -> bool {
-        matches!(app_id, LAUNCHER | PANEL | SHARE)
+        let is_panel = Panel::ALL.iter().any(|panel| panel.app_id() == app_id);
+        matches!(app_id, LAUNCHER | SHARE) || is_panel
     }
 
     /// Returns the window as soon as it is on the screen.
@@ -91,9 +92,12 @@ impl Jamb {
         if is_open {
             return;
         }
-        if let Kind::List(list) = kind
-            && !session::launch(self, list)
-        {
+        let started = match &kind {
+            Kind::List(list) => session::launch(self, *list),
+            Kind::Panel(open) if open.panel != Panel::Clock => session::open(self, open.panel),
+            Kind::Panel(_) | Kind::Share => true,
+        };
+        if !started {
             return;
         }
         let number = self.open_overlay(kind, None);

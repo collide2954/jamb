@@ -137,6 +137,9 @@ pub const ROW_HEIGHT: f32 = 24.0;
 /// The height of the top row of an app, which holds the tools and the window buttons beside the title.
 pub const HEADER_HEIGHT: f32 = 30.0;
 
+/// The width of a panel of the bar, and of a card with a notification.
+pub const PANEL_WIDTH: f32 = 360.0;
+
 /// The width of the ring around the control with the keyboard focus.
 pub const RING_WIDTH: f32 = 2.0;
 

@@ -13,6 +13,8 @@ anyhow.workspace = true
 iced.workspace = true
 jamb-control.workspace = true
 jamb-look.workspace = true
+jamb-sound.workspace = true
+jamb-status.workspace = true
 jamb-widgets.workspace = true
 jiff.workspace = true
 

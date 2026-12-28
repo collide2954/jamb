@@ -72,7 +72,8 @@ pub fn items(list: List, state: &State, apps: &[App]) -> Vec<Item> {
                 Some(app) => format!("Open {}", app.name),
                 None => action.name.clone(),
             };
-            state.actions.iter().map(|action| run(action, name(action))).collect()
+            let with_keys = state.actions.iter().filter(|action| !action.keys.is_empty());
+            with_keys.map(|action| run(action, name(action))).collect()
         }
     }
 }

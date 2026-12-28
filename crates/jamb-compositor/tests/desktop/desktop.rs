@@ -64,6 +64,7 @@ impl Desktop {
             .env("XDG_CONFIG_HOME", folder.path().join("config"))
             // The tests open the window of the launcher themselves.
             .env("JAMB_LAUNCHER", "/usr/bin/true")
+            .env("JAMB_CONTROLS", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/panel.sh"))
             // The program for the lock screen waits for the test, which opens its window.
             .env("JAMB_LOCK", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/lock.sh"))
             .env("JAMB_TEST", folder.path())
@@ -168,6 +169,16 @@ impl Desktop {
     pub fn click(&mut self, code: u32) {
         self.button(code, true);
         self.button(code, false);
+    }
+
+    /// Waits until a file of the test has this text.
+    pub fn wait_for_file(&self, name: &str, text: &str) {
+        let start = Instant::now();
+        let read = || fs::read_to_string(self.folder.path().join(name)).unwrap_or_default();
+        while read() != text {
+            assert!(start.elapsed() < PATIENCE, "{name} has {:?} instead of {text:?}", read());
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Waits until the compositor has started the lock screen this many times.

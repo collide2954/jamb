@@ -36,6 +36,7 @@ BuildRequires:  pkgconfig(xkbcommon)
 
 Requires:       jamb-bar = %{version}-%{release}
 Requires:       jamb-compositor = %{version}-%{release}
+Requires:       jamb-controls = %{version}-%{release}
 Requires:       jamb-launcher = %{version}-%{release}
 Requires:       jamb-lock = %{version}-%{release}
 Requires:       jamb-notifications = %{version}-%{release}
@@ -55,6 +56,10 @@ Requires:       adwaita-cursor-theme
 Requires:       mesa-dri-drivers
 # The keys for the volume use its program wpctl.
 Requires:       wireplumber
+# The program gsettings changes the apps between light and dark, and dconf stores the change.
+Requires:       dconf
+Requires:       glib2
+Requires:       gsettings-desktop-schemas
 # It shows the windows of X11 apps.
 Requires:       xwayland-satellite
 
@@ -62,13 +67,25 @@ Requires:       xwayland-satellite
 The compositor of Jamb draws the windows, and reads the keyboard and the
 pointer. It also changes the volume and the brightness of the screen.
 
+%package controls
+Summary:        Panels of Jamb
+Requires:       adwaita-sans-fonts
+# Its program wpctl changes the volumes and the devices.
+Requires:       wireplumber
+Recommends:     upower
+
+%description controls
+The panels open below the icons in the bar. They change the sound and its
+devices, the brightness and the power mode, and they suspend the computer or
+turn it off.
+
 %package bar
 Summary:        Bar of Jamb
 Requires:       adwaita-sans-fonts
 
 %description bar
 The bar at the top of each screen shows the workspaces, the names of the
-windows and the clock.
+windows, the volume, the battery and the clock.
 
 %package launcher
 Summary:        Launcher of Jamb
@@ -122,6 +139,7 @@ cp -p third-party/lucide/LICENSE LICENSE.lucide
 %install
 install -Dpm 0755 target/rpm/jamb-compositor %{buildroot}%{_bindir}/jamb-compositor
 install -Dpm 0755 target/rpm/jamb-bar %{buildroot}%{_libexecdir}/jamb-bar
+install -Dpm 0755 target/rpm/jamb-controls %{buildroot}%{_libexecdir}/jamb-controls
 install -Dpm 0755 target/rpm/jamb-launcher %{buildroot}%{_libexecdir}/jamb-launcher
 install -Dpm 0755 target/rpm/jamb-lock %{buildroot}%{_libexecdir}/jamb-lock
 install -Dpm 0644 data/jamb-lock.pam %{buildroot}%{_prefix}/lib/pam.d/jamb-lock
@@ -140,6 +158,7 @@ install -Dpm 0644 data/org.freedesktop.impl.portal.desktop.jamb.service -t %{bui
 grep -qx 'Exec=%{_bindir}/jamb-session' %{buildroot}%{_datadir}/wayland-sessions/jamb.desktop
 nm --demangle %{buildroot}%{_bindir}/jamb-compositor | grep -q ' jamb_compositor::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-bar | grep -q ' jamb_bar::main$'
+nm --demangle %{buildroot}%{_libexecdir}/jamb-controls | grep -q ' jamb_controls::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-launcher | grep -q ' jamb_launcher::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-lock | grep -q ' jamb_lock::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-notifications | grep -q ' jamb_notifications::main$'
@@ -157,6 +176,14 @@ nm --demangle %{buildroot}%{_libexecdir}/jamb-portal | grep -q ' jamb_portal::ma
 %license LICENSE.dependencies
 %license cargo-vendor.txt
 %{_bindir}/jamb-compositor
+
+%files controls
+%license LICENSE
+%license LICENSE.dependencies
+%license cargo-vendor.txt
+%license LICENSE.iced
+%license LICENSE.lucide
+%{_libexecdir}/jamb-controls
 
 %files bar
 %license LICENSE

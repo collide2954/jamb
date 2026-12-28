@@ -18,9 +18,7 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::window::settings::PlatformSpecific;
 use iced::{Element, Event, Size, Task, Theme, event, theme, window};
-use jamb_control::{
-    CARD, Command, LEVEL, Level, OpenPanel, PANEL, Panel, Sender, Sharing, State, Unread,
-};
+use jamb_control::{CARD, Command, LEVEL, Level, OpenPanel, Panel, Sender, Sharing, State, Unread};
 use jamb_look::{Colors, colors};
 use jamb_widgets::clock::now;
 use jamb_widgets::{level, paint};
@@ -391,7 +389,7 @@ impl Notifications {
             self.now = now();
             let entries = self.entries();
             let size = Size::new(WIDTH, view::list_height(&entries));
-            let (window, open) = open(PANEL, size);
+            let (window, open) = open(Panel::Clock.app_id(), size);
             self.list = Some(List {
                 window,
                 place,

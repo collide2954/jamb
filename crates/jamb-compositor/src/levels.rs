@@ -3,20 +3,19 @@
 //! `wpctl` of `WirePlumber` changes the sound, and logind the screen. Both run in threads, because a slow program must
 //! not stop the desktop.
 
-use std::path::Path;
-use std::process::Command;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::thread;
 use std::time::Duration;
-use std::{fs, thread};
 
 use anyhow::{Context, Result, bail};
 use jamb_control::{Device, Level};
+use jamb_status::light::{self, Light};
+use jamb_status::wpctl;
 use smithay::input::keyboard::Keycode;
 use smithay::reexports::calloop::LoopHandle;
 use smithay::reexports::calloop::channel::{self, Sender};
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
-use crate::login;
 use crate::state::Jamb;
 
 /// The change of one press in percent.
@@ -34,9 +33,6 @@ const WAITING: usize = 2;
 
 const SPEAKER: &str = "@DEFAULT_AUDIO_SINK@";
 const MICROPHONE: &str = "@DEFAULT_AUDIO_SOURCE@";
-
-/// The folder in which Linux describes the light of the screens.
-const LIGHTS: &str = "/sys/class/backlight";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
@@ -160,11 +156,11 @@ fn change_sound(change: Change) -> Result<Level> {
         Change::Volume(turn) => {
             let (percent, muted) = volume(target)?;
             if muted && turn == Turn::Up {
-                wpctl(&["set-mute", target, "0"])?;
+                wpctl::run(&["set-mute", target, "0"])?;
             }
-            wpctl(&["set-volume", target, &format!("{}%", next(percent, turn))])?;
+            wpctl::run(&["set-volume", target, &format!("{}%", next(percent, turn))])?;
         }
-        _ => _ = wpctl(&["set-mute", target, "toggle"])?,
+        _ => _ = wpctl::run(&["set-mute", target, "toggle"])?,
     }
     let (percent, muted) = volume(target)?;
     Ok(Level { of, percent, muted })
@@ -172,7 +168,7 @@ fn change_sound(change: Change) -> Result<Level> {
 
 /// Returns the volume in percent, and true if it is off.
 fn volume(target: &str) -> Result<(u8, bool)> {
-    let text = wpctl(&["get-volume", target])?;
+    let text = wpctl::run(&["get-volume", target])?;
     read_volume(&text).with_context(|| format!("The volume of wpctl is `{}`", text.trim()))
 }
 
@@ -180,105 +176,40 @@ fn volume(target: &str) -> Result<(u8, bool)> {
 fn read_volume(text: &str) -> Option<(u8, bool)> {
     let mut words = text.strip_prefix("Volume:")?.split_whitespace();
     let part: f32 = words.next()?.parse().ok()?;
-    Some((percent(part), words.next() == Some("[MUTED]")))
+    Some((light::percent(part), words.next() == Some("[MUTED]")))
 }
 
-fn wpctl(arguments: &[&str]) -> Result<String> {
-    let mut command = Command::new("timeout");
-    // Without an answer of PipeWire, wpctl would wait forever. Another language would change the decimal point.
-    let output = command.args(["2", "wpctl"]).args(arguments).env("LC_ALL", "C").output()?;
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr);
-        let message = message.lines().last().unwrap_or_default();
-        bail!("wpctl {} ended with {}: {message}", arguments.join(" "), output.status);
+/// Returns the light after a press. A driver can have fewer steps than the keys, so this takes the first level
+/// that changes the light.
+fn next_light(light: &Light, turn: Turn) -> u32 {
+    let mut percent = light.percent();
+    loop {
+        let next = next(percent, turn);
+        let now = light.at(next);
+        let changes = match turn {
+            Turn::Up => now > light.now,
+            Turn::Down => now < light.now,
+        };
+        if changes {
+            return now;
+        }
+        if next == percent {
+            return light.now;
+        }
+        percent = next;
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// The light of a screen, in the units of its driver.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Light {
-    name: String,
-    now: u32,
-    max: u32,
 }
 
 fn change_screen(change: Change) -> Result<Level> {
     let Change::Brightness(turn) = change else {
         bail!("The change is not for the screen");
     };
-    let light = find_light(Path::new(LIGHTS)).context("No screen has a light to change")?;
-    let now = light.next(turn);
+    let mut light = light::read().context("No screen has a light to change")?;
+    let now = next_light(&light, turn);
     if now != light.now {
-        zbus::block_on(login::set_brightness(&light.name, now))
-            .context("logind did not change the brightness")?;
+        light.set(now).context("logind did not change the brightness")?;
     }
-    Ok(Level { of: Device::Screen, percent: Light { now, ..light }.percent(), muted: false })
-}
-
-/// Returns the light of the internal screen. Of two drivers for one light, the firmware knows it best.
-fn find_light(folder: &Path) -> Option<Light> {
-    let lights = fs::read_dir(folder).ok()?.flatten().filter_map(|light| {
-        let text = |name: &str| fs::read_to_string(light.path().join(name)).ok();
-        let number = |name: &str| text(name)?.trim().parse::<u32>().ok();
-        let order = match text("type")?.trim() {
-            "firmware" => 0,
-            "platform" => 1,
-            _ => 2,
-        };
-        let name = light.file_name().into_string().ok()?;
-        let (now, max) = (number("brightness")?, number("max_brightness")?);
-        (max > 0).then_some((order, Light { name, now, max }))
-    });
-    let least = lights.min_by(|(one, a), (other, b)| (one, &a.name).cmp(&(other, &b.name)));
-    least.map(|(_, light)| light)
-}
-
-impl Light {
-    /// Returns the brightness as the eye sees it. The eye notices a small change much better in a dark picture, so the
-    /// level is the square root of the light.
-    fn percent(&self) -> u8 {
-        #[expect(clippy::cast_precision_loss, reason = "The error is far below one percent")]
-        let part = self.now as f32 / self.max as f32;
-        percent(part.sqrt())
-    }
-
-    /// Returns the light for a level. It is never 0, which turns some screens off.
-    fn light(&self, percent: u8) -> u32 {
-        let square = u64::from(percent) * u64::from(percent);
-        let light = (u64::from(self.max) * square + 5_000) / 10_000;
-        u32::try_from(light).unwrap_or(self.max).clamp(1, self.max)
-    }
-
-    /// Returns the light after a press. A driver can have fewer steps than the keys, so this takes the first level
-    /// that changes the light.
-    fn next(&self, turn: Turn) -> u32 {
-        let mut percent = self.percent();
-        loop {
-            let next = next(percent, turn);
-            let light = self.light(next);
-            let changes = match turn {
-                Turn::Up => light > self.now,
-                Turn::Down => light < self.now,
-            };
-            if changes {
-                return light;
-            }
-            if next == percent {
-                return self.now;
-            }
-            percent = next;
-        }
-    }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "The result is between 0 and 255"
-)]
-fn percent(part: f32) -> u8 {
-    (part * 100.0).round().clamp(0.0, 255.0) as u8
+    Ok(Level { of: Device::Screen, percent: light.percent(), muted: false })
 }
 
 #[cfg(test)]
@@ -320,14 +251,14 @@ mod tests {
             for start in [0, 1, max / 3, max / 2, max - 1, max] {
                 let mut up = light(start, max);
                 for _ in 0..21 {
-                    let next = up.next(Turn::Up);
+                    let next = next_light(&up, Turn::Up);
                     assert!(next > up.now || (next, up.now) == (max, max), "{up:?}");
                     up.now = next;
                 }
                 assert_eq!(up.now, max);
                 let mut down = up;
                 for _ in 0..21 {
-                    let next = down.next(Turn::Down);
+                    let next = next_light(&down, Turn::Down);
                     assert!(next < down.now || (next, down.now) == (1, 1), "{down:?}");
                     down.now = next;
                 }
@@ -338,37 +269,14 @@ mod tests {
 
     #[test]
     fn the_steps_are_small_in_the_dark() {
-        let half = light(light(0, 1515).light(50), 1515);
+        let half = light(light(0, 1515).at(50), 1515);
         assert_eq!((half.now, half.percent()), (379, 50));
-        assert_eq!(half.next(Turn::Down), 307);
-        assert_eq!(light(4, 1515).next(Turn::Up), 15);
+        assert_eq!(next_light(&half, Turn::Down), 307);
+        assert_eq!(next_light(&light(4, 1515), Turn::Up), 15);
     }
 
     #[test]
     fn a_light_that_is_off_stays_off_after_the_key_for_less() {
-        assert_eq!(light(0, 1515).next(Turn::Down), 0);
-    }
-
-    #[test]
-    fn the_firmware_is_before_the_other_drivers() {
-        let folder = tempfile::tempdir().unwrap();
-        assert_eq!(find_light(folder.path()), None);
-        assert_eq!(find_light(Path::new("/nonexistent")), None);
-        let add = |name: &str, kind: &str, max: &str| {
-            let path = folder.path().join(name);
-            fs::create_dir(&path).unwrap();
-            for (file, text) in [("type", kind), ("brightness", "7"), ("max_brightness", max)] {
-                fs::write(path.join(file), format!("{text}\n")).unwrap();
-            }
-        };
-        let found = || find_light(folder.path()).map(|light| light.name);
-        add("a_broken", "firmware", "0");
-        assert_eq!(found(), None);
-        add("intel_backlight", "raw", "1515");
-        assert_eq!(found().as_deref(), Some("intel_backlight"));
-        add("other", "raw", "100");
-        assert_eq!(found().as_deref(), Some("intel_backlight"));
-        add("vendor", "firmware", "15");
-        assert_eq!(found().as_deref(), Some("vendor"));
+        assert_eq!(next_light(&light(0, 1515), Turn::Down), 0);
     }
 }

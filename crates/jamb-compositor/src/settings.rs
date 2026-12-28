@@ -26,12 +26,12 @@ pub struct Settings {
 }
 
 /// The file `appearance.toml`, which all components share.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-struct Appearance {
-    scheme: Scheme,
-    motion: bool,
-    picture: Option<PathBuf>,
+pub struct Appearance {
+    pub scheme: Scheme,
+    pub motion: bool,
+    pub picture: Option<PathBuf>,
 }
 
 impl Default for Appearance {
@@ -132,6 +132,8 @@ pub enum Action {
     Open(List),
     Panel(Panel),
     Level(Change),
+    /// Changes between light and dark.
+    Scheme,
     Lock,
     LogOut,
 }
@@ -170,6 +172,7 @@ const KEYS: &[(&str, &str)] = &[
     ("Super+Down", "place down"),
     ("Super+Up", "place up"),
     ("Super+Right", "place right"),
+    ("Super+D", "scheme"),
     ("Super+Escape", "lock"),
     ("Super+Shift+Escape", "log out"),
     ("XF86AudioRaiseVolume", "volume up"),
@@ -247,7 +250,7 @@ impl Settings {
         with_super.then(|| find(shortcut)).flatten().or_else(|| find(alone))
     }
 
-    /// The actions with at least one shortcut. The workspaces are at the end, because they are the longest group.
+    /// The actions with a shortcut, and the panels. The workspaces are at the end, because they are the longest group.
     pub fn actions(&self) -> Vec<jamb_control::Action> {
         let mut actions: Vec<jamb_control::Action> = Vec::new();
         for (shortcut, action) in &self.keys {
@@ -259,6 +262,16 @@ impl Settings {
                     name: action.name(),
                     keys: vec![keys],
                 }),
+            }
+        }
+        for panel in Panel::ALL.map(Action::Panel) {
+            let text = panel.to_string();
+            if !actions.iter().any(|known| known.action == text) {
+                actions.push(jamb_control::Action {
+                    action: text,
+                    name: panel.name(),
+                    keys: Vec::new(),
+                });
             }
         }
         actions.sort_by_key(|action| match action.action.split_once(' ') {
@@ -274,7 +287,8 @@ fn home() -> PathBuf {
     PathBuf::from(env::var_os("HOME").unwrap_or_default())
 }
 
-fn folder() -> PathBuf {
+/// Returns the folder with the settings.
+pub fn folder() -> PathBuf {
     let default = || home().join(".config");
     env::var_os("XDG_CONFIG_HOME").map_or_else(default, PathBuf::from).join("jamb")
 }
@@ -372,12 +386,15 @@ impl Action {
             Self::Open(List::Windows) => "List the windows",
             Self::Open(List::Keys) => "List the keys",
             Self::Panel(Panel::Clock) => "List the notifications",
+            Self::Panel(Panel::Sound) => "Open the sound panel",
+            Self::Panel(Panel::Power) => "Open the power panel",
             Self::Level(Change::Volume(Turn::Up)) => "Raise the volume",
             Self::Level(Change::Volume(Turn::Down)) => "Lower the volume",
             Self::Level(Change::Mute) => "Turn the sound off or on",
             Self::Level(Change::MuteMicrophone) => "Turn the microphone off or on",
             Self::Level(Change::Brightness(Turn::Up)) => "Make the screen brighter",
             Self::Level(Change::Brightness(Turn::Down)) => "Make the screen darker",
+            Self::Scheme => "Change between light and dark",
             Self::Lock => "Lock the screen",
             Self::LogOut => "Log out",
         };
@@ -400,15 +417,16 @@ impl Action {
             ["launcher"] => Self::Open(List::All),
             ["windows"] => Self::Open(List::Windows),
             ["keys"] => Self::Open(List::Keys),
-            ["notifications"] => Self::Panel(Panel::Clock),
             ["volume", "up"] => Self::Level(Change::Volume(Turn::Up)),
             ["volume", "down"] => Self::Level(Change::Volume(Turn::Down)),
             ["mute"] => Self::Level(Change::Mute),
             ["mute", "microphone"] => Self::Level(Change::MuteMicrophone),
             ["brightness", "up"] => Self::Level(Change::Brightness(Turn::Up)),
             ["brightness", "down"] => Self::Level(Change::Brightness(Turn::Down)),
+            ["scheme"] => Self::Scheme,
             ["lock"] => Self::Lock,
             ["log", "out"] => Self::LogOut,
+            [name] => Self::Panel(Panel::from_name(name)?),
             _ => return None,
         })
     }
@@ -434,13 +452,14 @@ impl fmt::Display for Action {
             Self::Open(List::All) => f.write_str("launcher"),
             Self::Open(List::Windows) => f.write_str("windows"),
             Self::Open(List::Keys) => f.write_str("keys"),
-            Self::Panel(Panel::Clock) => f.write_str("notifications"),
+            Self::Panel(panel) => f.write_str(panel.name()),
             Self::Level(Change::Volume(Turn::Up)) => f.write_str("volume up"),
             Self::Level(Change::Volume(Turn::Down)) => f.write_str("volume down"),
             Self::Level(Change::Mute) => f.write_str("mute"),
             Self::Level(Change::MuteMicrophone) => f.write_str("mute microphone"),
             Self::Level(Change::Brightness(Turn::Up)) => f.write_str("brightness up"),
             Self::Level(Change::Brightness(Turn::Down)) => f.write_str("brightness down"),
+            Self::Scheme => f.write_str("scheme"),
             Self::Lock => f.write_str("lock"),
             Self::LogOut => f.write_str("log out"),
         }
@@ -546,6 +565,10 @@ mod tests {
         assert_eq!(keys("send 9"), "Super+Shift+9");
         assert_eq!(keys("volume up"), "Volume up");
         assert_eq!(keys("mute microphone"), "Microphone mute");
+        assert_eq!(keys("scheme"), "Super+D");
+        assert_eq!(keys("notifications"), "Super+M");
+        let power = actions.iter().find(|action| action.action == "power").unwrap();
+        assert_eq!((power.name.as_str(), power.keys.len()), ("Open the power panel", 0));
         assert_eq!(actions.last().unwrap().name, "Move the window to workspace 9");
     }
 

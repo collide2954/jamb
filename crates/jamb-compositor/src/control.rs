@@ -121,7 +121,11 @@ impl Jamb {
                 | Command::Run { .. }
                 | Command::Start { .. }
         );
-        if self.is_locked() && (acts || matches!(command, Command::Panel { .. })) {
+        let is_from_panel = matches!(
+            command,
+            Command::Panel { .. } | Command::Scheme { .. } | Command::Awake { .. }
+        );
+        if self.is_locked() && (acts || is_from_panel) {
             tracing::warn!("The session is locked, so a command had no effect");
             return;
         }
@@ -160,6 +164,8 @@ impl Jamb {
                 self.report();
             }
             Command::StopSharing => self.stop_sharing(),
+            Command::Scheme { scheme } => self.set_scheme(scheme),
+            Command::Awake { awake } => self.set_awake(awake),
             Command::Key { code, pressed } => {
                 let state = if pressed { KeyState::Pressed } else { KeyState::Released };
                 self.key(Keycode::new(code + 8), state, time);

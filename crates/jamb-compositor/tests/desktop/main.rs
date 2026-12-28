@@ -13,7 +13,7 @@ use std::{fs, thread};
 
 use app::{App, Event};
 use desktop::{BLUE, Desktop, GREEN, RED};
-use jamb_control::{CARD, Command, Device, LEVEL, Level, SHARE, Sharing};
+use jamb_control::{CARD, Command, Device, LEVEL, Level, Panel, SHARE, Scheme, Sharing};
 use rustix::process::{Pid, Signal, kill_process};
 use viewer::Viewer;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason;
@@ -25,6 +25,7 @@ const DIGIT_1: u32 = 2;
 const DIGIT_2: u32 = 3;
 const Q: u32 = 16;
 const A: u32 = 30;
+const D: u32 = 32;
 const J: u32 = 36;
 const K: u32 = 37;
 const SHIFT: u32 = 42;
@@ -420,8 +421,31 @@ fn a_component_window_is_a_bar_over_the_full_width() {
 fn the_dark_scheme_changes_the_desktop() {
     let light = Desktop::start(400, 300).picture().pixel(200, 200);
     let mut dark = Desktop::start_with(400, 300, "scheme = \"dark\"", "");
-    assert_eq!(dark.wait(|_| true).scheme, jamb_control::Scheme::Dark);
+    assert_eq!(dark.wait(|_| true).scheme, Scheme::Dark);
     assert_eq!((light, dark.picture().pixel(200, 200)), ([0xd3, 0xd3, 0xd6], [0x17, 0x17, 0x19]));
+}
+
+#[test]
+fn the_scheme_changes_for_all_programs_and_stays() {
+    let mut desktop = Desktop::start_with(400, 300, "# Mine\nmotion = false", "");
+    let _app = App::open(&desktop, "Notes", RED, (100, 100));
+    desktop.wait(|state| state.windows.len() == 1);
+    desktop.press(&[SUPER, D]);
+    desktop.wait(|state| state.scheme == Scheme::Dark);
+    let dark = |picture: &desktop::Picture| picture.pixel(200, 200) == [0x17, 0x17, 0x19];
+    assert_eq!(desktop.picture_with(dark), None);
+    desktop
+        .wait_for_file("config/jamb/appearance.toml", "scheme = \"dark\"\n# Mine\nmotion = false");
+    let set = "set org.gnome.desktop.interface color-scheme";
+    desktop.wait_for_file("gsettings", &format!("{set} prefer-dark\n"));
+
+    // The panel does this, and stays open.
+    desktop.send(&Command::Run { action: "power".into() });
+    desktop.send(&Command::Scheme { scheme: Scheme::Light });
+    assert!(desktop.wait(|state| state.scheme == Scheme::Light).panel.is_some());
+    desktop
+        .wait_for_file("config/jamb/appearance.toml", "scheme = \"light\"\n# Mine\nmotion = false");
+    desktop.wait_for_file("gsettings", &format!("{set} prefer-dark\n{set} default\n"));
 }
 
 #[test]
@@ -562,7 +586,7 @@ fn a_component_runs_actions_and_starts_apps() {
 
 /// Opens an app and then a panel by a command of the bar.
 fn with_panel() -> (Desktop, App, App) {
-    use jamb_control::{OpenPanel, PANEL, Panel};
+    use jamb_control::OpenPanel;
     let mut desktop = Desktop::start(800, 600);
     let app = App::open(&desktop, "Notes", RED, (300, 200));
     let state = desktop.wait(|state| state.windows.len() == 1);
@@ -570,7 +594,7 @@ fn with_panel() -> (Desktop, App, App) {
     desktop.send(&Command::Panel { panel: Panel::Clock, output: output.clone() });
     let open = OpenPanel { panel: Panel::Clock, output };
     desktop.wait(|state| state.panel.as_ref() == Some(&open));
-    let panel = App::open_part(&desktop, PANEL, GREEN, (360, 300));
+    let panel = App::open_part(&desktop, Panel::Clock.app_id(), GREEN, (360, 300));
     (desktop, app, panel)
 }
 
@@ -633,6 +657,31 @@ fn a_panel_that_does_not_appear_gives_the_keys_back() {
     desktop.wait(|state| state.panel.is_none());
     desktop.press(&[J]);
     app.wait(|event| *event == Event::Key(J, false));
+}
+
+#[test]
+fn each_panel_starts_its_program_and_takes_only_its_own_window() {
+    let mut desktop = Desktop::start(800, 600);
+    let output = desktop.wait(|_| true).outputs[0].name.clone();
+    let sound = Command::Panel { panel: Panel::Sound, output };
+    desktop.send(&sound);
+    desktop.wait(|state| state.panel.as_ref().is_some_and(|open| open.panel == Panel::Sound));
+    desktop.wait_for_file("panel", "sound\n");
+
+    // The next panel is open before the window of the first one is there.
+    desktop.send(&Command::Run { action: "power".into() });
+    desktop.wait(|state| state.panel.as_ref().is_some_and(|open| open.panel == Panel::Power));
+    desktop.wait_for_file("panel", "sound\npower\n");
+    let late = App::open_part(&desktop, Panel::Sound.app_id(), RED, (360, 200));
+    assert_eq!(late.events.last(), Some(&Event::Close));
+    let mut power = App::open_part(&desktop, Panel::Power.app_id(), GREEN, (360, 300));
+    let shown = |picture: &desktop::Picture| picture.area_of(GREEN) == Some((431, 35, 360, 300));
+    assert_eq!(desktop.picture_with(shown), None);
+
+    desktop.press(&[A]);
+    power.wait(|event| *event == Event::Key(A, false));
+    desktop.send(&sound);
+    power.wait(|event| *event == Event::Close);
 }
 
 #[test]
@@ -833,7 +882,10 @@ fn no_program_acts_on_a_locked_session() {
         Command::Run { action: "launcher".into() },
         Command::Hide { id },
         Command::Show { output: "HEADLESS-1".into(), workspace: 4 },
-        Command::Panel { panel: jamb_control::Panel::Clock, output: "HEADLESS-1".into() },
+        Command::Panel { panel: Panel::Clock, output: "HEADLESS-1".into() },
+        Command::Panel { panel: Panel::Power, output: "HEADLESS-1".into() },
+        Command::Scheme { scheme: Scheme::Dark },
+        Command::Awake { awake: true },
         Command::Start { app: "test".into(), program: vec!["/usr/bin/false".into()] },
     ] {
         desktop.send(&command);
@@ -850,6 +902,7 @@ fn no_program_acts_on_a_locked_session() {
     desktop.end_lock_screen("unlock\n");
     let after = desktop.wait(|state| !state.locked);
     assert_eq!((after.outputs, after.panel), (before.outputs, None));
+    assert_eq!((after.scheme, after.awake), (Scheme::Light, false));
     assert!(after.windows.iter().all(|window| !window.hidden));
     desktop.press(&[A]);
     drop(screen);
@@ -926,6 +979,18 @@ fn a_video_keeps_the_screen_on_until_its_window_is_hidden() {
     thread::sleep(Duration::from_millis(1500));
     assert!(!desktop.wait(|_| true).locked);
     desktop.press(&[SUPER, N]);
+    desktop.wait(|state| state.locked);
+}
+
+#[test]
+fn the_user_can_keep_the_screen_on() {
+    let idle = "[idle]\ndim = 0\nlock = 0.01";
+    let mut desktop = Desktop::start_with(800, 600, "motion = false", idle);
+    desktop.send(&Command::Awake { awake: true });
+    desktop.wait(|state| state.awake);
+    thread::sleep(Duration::from_millis(1500));
+    assert!(!desktop.wait(|_| true).locked);
+    desktop.send(&Command::Awake { awake: false });
     desktop.wait(|state| state.locked);
 }
 

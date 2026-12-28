@@ -1310,6 +1310,8 @@ dependencies = [
  "iced",
  "jamb-control",
  "jamb-look",
+ "jamb-sound",
+ "jamb-status",
  "jamb-widgets",
  "jiff",
 ]
@@ -1349,6 +1351,21 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "jamb-controls"
+version = "2026.12.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "iced",
+ "jamb-control",
+ "jamb-look",
+ "jamb-sound",
+ "jamb-status",
+ "jamb-widgets",
+ "zbus",
 ]
 
 [[package]]
@@ -1426,6 +1443,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "jamb-sound"
+version = "2026.12.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "jamb-status",
+ "pipewire",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "jamb-status"
 version = "2026.12.0"
 dependencies = [
@@ -1441,6 +1470,7 @@ dependencies = [
  "iced",
  "jamb-control",
  "jamb-look",
+ "jamb-status",
  "jiff",
  "lucide-icons",
  "rustix 1.1.7",

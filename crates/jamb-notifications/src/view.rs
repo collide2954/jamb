@@ -5,7 +5,8 @@ use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, text};
 use iced::{Alignment, Border, Color, Element, Fill, Font};
 use jamb_look::{
-    Colors, HEADER_HEIGHT, RADIUS, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE, SPACE_INSIDE, TEXT_SIZE,
+    Colors, HEADER_HEIGHT, PANEL_WIDTH, RADIUS, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE, SPACE_INSIDE,
+    TEXT_SIZE,
 };
 use jamb_widgets::{
     BOLD, Icon, LINE, WRAPPING, cut, fill, filled, flat, icon, line, measure, measure_bold,
@@ -18,7 +19,7 @@ use crate::store::Notification;
 use crate::{List, Message};
 
 /// The width of a card and of the panel.
-pub const WIDTH: f32 = 360.0;
+pub const WIDTH: f32 = PANEL_WIDTH;
 
 /// The highest number of lines of a text on a card and in the list.
 pub const CARD_LINES: u8 = 4;

@@ -24,9 +24,6 @@ pub enum Scheme {
     Dark,
 }
 
-/// The app ID of the window of a panel.
-pub const PANEL: &str = "jamb-panel";
-
 /// The app ID of the window in which the user chooses a screen or a window for an app.
 pub const SHARE: &str = "jamb-share";
 
@@ -48,6 +45,37 @@ pub const UNLOCK: &str = "unlock";
 pub enum Panel {
     /// The month and the notifications.
     Clock,
+    /// The volumes, and the devices for the sound.
+    Sound,
+    /// The battery, the screen and the end of the session.
+    Power,
+}
+
+impl Panel {
+    pub const ALL: [Self; 3] = [Self::Clock, Self::Sound, Self::Power];
+
+    /// The name of the panel in the settings and for its program.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Clock => "notifications",
+            Self::Sound => "sound",
+            Self::Power => "power",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|panel| panel.name() == name)
+    }
+
+    /// The app ID of its window. Each panel has another one, because the window of a slow program can arrive after the
+    /// user has already opened the next panel.
+    pub const fn app_id(self) -> &'static str {
+        match self {
+            Self::Clock => "jamb-panel-clock",
+            Self::Sound => "jamb-panel-sound",
+            Self::Power => "jamb-panel-power",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +104,8 @@ pub struct State {
     pub caps_lock: bool,
     /// The pictures that other programs receive.
     pub sharing: Option<Sharing>,
+    /// The user keeps the screen on, so it does not dim or lock without input.
+    pub awake: bool,
 }
 
 /// The most that any program sees of the desktop.
@@ -133,7 +163,7 @@ pub struct Window {
     pub handle: String,
 }
 
-/// An action of the desktop with its present shortcuts.
+/// An action of the desktop with its present shortcuts, if it has any.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Action {
     /// The text of the action in the settings, such as `place left`.
@@ -178,6 +208,14 @@ pub enum Command {
     },
     /// Ends each share of a screen or a window.
     StopSharing,
+    /// Changes the scheme now, and in the settings.
+    Scheme {
+        scheme: Scheme,
+    },
+    /// Keeps the screen on until the end of the session, or stops this.
+    Awake {
+        awake: bool,
+    },
     /// Presses or releases a key by its Linux input code. Only the headless compositor accepts it.
     Key {
         code: u32,
@@ -279,6 +317,7 @@ mod tests {
             locked: false,
             caps_lock: false,
             sharing: Some(Sharing::Screen),
+            awake: true,
         }
     }
 
@@ -310,6 +349,16 @@ mod tests {
     #[test]
     fn a_line_without_a_known_command_is_an_error() {
         assert!(decode::<Command>("{\"command\":\"format_disk\"}").is_err());
+    }
+
+    #[test]
+    fn each_panel_has_a_name_and_an_app_id_of_its_own() {
+        for panel in Panel::ALL {
+            assert_eq!(Panel::from_name(panel.name()), Some(panel));
+            let same = Panel::ALL.iter().filter(|other| other.app_id() == panel.app_id());
+            assert_eq!(same.count(), 1, "{panel:?}");
+        }
+        assert_eq!(Panel::from_name("clock"), None);
     }
 
     proptest! {

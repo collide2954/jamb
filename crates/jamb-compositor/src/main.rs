@@ -16,6 +16,7 @@ mod lock;
 mod login;
 mod overlay;
 mod render;
+mod scheme;
 mod session;
 mod settings;
 mod shell;

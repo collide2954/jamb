@@ -1,15 +1,19 @@
-//! What the bar and the lock screen show about the computer. Each module has a function `watch`, which returns a stream
-//! with the present value and then each new one.
+//! The state of the computer that Jamb shows. A function `watch` returns a stream with the present value and then each new
+//! one.
 
 pub mod battery;
+pub mod light;
+pub mod login;
 pub mod music;
 pub mod network;
+pub mod power;
+pub mod wpctl;
 
 use std::time::Duration;
 
 use zbus::connection::Builder;
 
-use zbus::{Connection, MatchRule, OwnedVariant, message};
+use zbus::{Connection, DBusError as _, MatchRule, OwnedVariant, message};
 
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 
@@ -18,6 +22,15 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 async fn connect(builder: Builder<'static>) -> zbus::Result<Connection> {
     builder.method_timeout(PATIENCE).build().await
+}
+
+/// Returns the reason of an error in the words of the service.
+pub fn reason(error: &zbus::Error) -> String {
+    match error {
+        zbus::Error::MethodError(_, Some(text), _) => text.clone(),
+        zbus::Error::FDO(error) => error.description().unwrap_or_default().to_owned(),
+        error => error.to_string(),
+    }
 }
 
 /// Reads a property of an object.

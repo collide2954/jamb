@@ -3,6 +3,8 @@
 pub mod clock;
 pub mod level;
 pub mod outputs;
+pub mod slider;
+pub mod status;
 
 use std::sync::Mutex;
 use std::{process, thread};

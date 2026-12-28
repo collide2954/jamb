@@ -11,7 +11,7 @@ use jamb_look::{
 use jamb_status::battery::Battery;
 use jamb_status::music::{Control, Music};
 use jamb_status::network::Network;
-use jamb_widgets::{BOLD, Icon, clock, cut, flat, icon, level, measure, paint};
+use jamb_widgets::{BOLD, Icon, clock, cut, flat, icon, level, measure, paint, status};
 
 use crate::field::Field;
 use crate::password::Refusal;
@@ -58,7 +58,7 @@ pub fn screen(lock: &Lock, colors: Colors) -> Element<'_, Message> {
     .align_x(Center);
     stack![
         container(center).center(Fill),
-        container(status(lock.network, lock.battery)).padding(SPACE).align_right(Fill),
+        container(computer(lock.network, lock.battery)).padding(SPACE).align_right(Fill),
         container(below).padding(SPACE_GROUPS).center_x(Fill).align_bottom(Fill),
     ]
     .into()
@@ -124,36 +124,13 @@ fn hint(refusal: Option<&Refusal>, caps_lock: bool) -> &str {
     }
 }
 
-fn status<'a>(network: Network, battery: Option<Battery>) -> Element<'a, Message> {
+fn computer<'a>(network: Network, battery: Option<Battery>) -> Element<'a, Message> {
     let battery = battery.map(|battery| {
-        row![icon(battery_icon(battery)), text(format!("{}%", battery.percent))]
+        row![icon(status::battery(battery)), text(format!("{}%", battery.percent))]
             .spacing(SPACE_INSIDE)
             .align_y(Center)
     });
-    row![icon(network_icon(network)), battery].spacing(SPACE_GROUPS).align_y(Center).into()
-}
-
-const fn battery_icon(battery: Battery) -> Icon {
-    match battery.percent {
-        _ if battery.charging => Icon::BatteryCharging,
-        0..10 => Icon::BatteryWarning,
-        10..40 => Icon::BatteryLow,
-        40..80 => Icon::BatteryMedium,
-        _ => Icon::BatteryFull,
-    }
-}
-
-const fn network_icon(network: Network) -> Icon {
-    match network {
-        Network::Disconnected => Icon::WifiOff,
-        Network::Connecting => Icon::WifiSync,
-        Network::Wired => Icon::EthernetPort,
-        Network::Wireless(0..25) => Icon::WifiZero,
-        Network::Wireless(25..50) => Icon::WifiLow,
-        Network::Wireless(50..75) => Icon::WifiHigh,
-        Network::Wireless(_) => Icon::Wifi,
-        Network::Other => Icon::Smartphone,
-    }
+    row![icon(status::network(network)), battery].spacing(SPACE_GROUPS).align_y(Center).into()
 }
 
 /// The number of new notifications for each app, never their text.
@@ -215,14 +192,5 @@ mod tests {
             let place = position(PASS.mul_f32(passes));
             assert!((place - expected).abs() < 1e-4, "{passes}: {place}");
         }
-    }
-
-    #[test]
-    fn a_low_battery_has_another_icon() {
-        let battery = |percent, charging| Battery { percent, charging, discharging: !charging };
-        assert_eq!(char::from(battery_icon(battery(5, false))), char::from(Icon::BatteryWarning));
-        assert_eq!(char::from(battery_icon(battery(5, true))), char::from(Icon::BatteryCharging));
-        assert_eq!(char::from(battery_icon(battery(100, false))), char::from(Icon::BatteryFull));
-        assert_eq!(char::from(network_icon(Network::Wireless(100))), char::from(Icon::Wifi));
     }
 }

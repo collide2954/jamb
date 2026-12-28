@@ -211,16 +211,6 @@ async fn session(connection: &Connection) -> zbus::Result<OwnedObjectPath> {
     reply.body().deserialize()
 }
 
-/// Changes the light of a screen. logind accepts this only from the session that the user sees.
-pub async fn set_brightness(name: &str, value: u32) -> zbus::Result<()> {
-    let connection = Builder::system().method_timeout(PATIENCE).build().await?;
-    let session = session(&connection).await?;
-    let body = ("backlight", name, value);
-    let path = session.as_str();
-    connection.call_method(Some(LOGIN), path, Some(SESSION), "SetBrightness", &body).await?;
-    Ok(())
-}
-
 /// Asks logind to wait before a suspend. It waits until this file is closed, but five seconds at most.
 async fn inhibit(connection: &Connection) -> zbus::Result<OwnedFd> {
     let body = ("sleep", "Jamb", "Lock the screen", "delay");

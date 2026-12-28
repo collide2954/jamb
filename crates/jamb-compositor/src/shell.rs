@@ -154,6 +154,7 @@ impl Jamb {
             locked: self.is_locked(),
             caps_lock: self.keyboard.modifier_state().caps_lock,
             sharing: self.captures.sharing(),
+            awake: self.idle.awake,
         };
         self.control.report(state);
     }
