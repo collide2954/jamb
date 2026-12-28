@@ -53,6 +53,12 @@ toolbox run -c jamb dbus-run-session jamb-compositor
 GNOME asks whether Jamb may have all shortcuts, and Super+Esc returns them to GNOME. The launcher lists only the apps in
 the toolbox. The account there has no password, so any text opens the lock screen. Super+Shift+Esc closes the window.
 
+## X11 apps
+
+Some apps support only X11. Their windows appear like all others, through
+[xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite). It starts with the first X11 app and then needs
+about 32 MB. X11 apps can read the keys of each other, but not those of Wayland apps.
+
 ## Keys
 
 | Keys | Action |

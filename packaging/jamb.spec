@@ -55,6 +55,8 @@ Requires:       adwaita-cursor-theme
 Requires:       mesa-dri-drivers
 # The keys for the volume use its program wpctl.
 Requires:       wireplumber
+# It shows the windows of X11 apps.
+Requires:       xwayland-satellite
 
 %description compositor
 The compositor of Jamb draws the windows, and reads the keyboard and the

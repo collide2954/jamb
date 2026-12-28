@@ -17,6 +17,7 @@ jamb-desk.workspace = true
 jamb-look.workspace = true
 jamb-status.workspace = true
 png.workspace = true
+rustix = { workspace = true, features = ["net"] }
 serde.workspace = true
 smithay.workspace = true
 smithay-drm-extras.workspace = true
@@ -29,8 +30,8 @@ xcursor.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
-rustix.workspace = true
 tempfile.workspace = true
+x11rb.workspace = true
 
 [lints]
 workspace = true

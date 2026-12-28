@@ -5,15 +5,19 @@ mod app;
 mod desktop;
 mod memory;
 mod viewer;
+mod x11;
 
-use std::thread;
+use std::path::Path;
 use std::time::Duration;
+use std::{fs, thread};
 
 use app::{App, Event};
 use desktop::{BLUE, Desktop, GREEN, RED};
 use jamb_control::{CARD, Command, Device, LEVEL, Level, SHARE, Sharing};
+use rustix::process::{Pid, Signal, kill_process};
 use viewer::Viewer;
 use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason;
+use x11::Old;
 
 const ESCAPE: u32 = 1;
 const CAPS_LOCK: u32 = 58;
@@ -892,8 +896,8 @@ fn a_lock_screen_without_a_lock_has_no_window() {
 fn a_screen_without_input_dims_locks_and_turns_off() {
     let idle = "[idle]\ndim = 0.005\nlock = 0.03\noff = 0.01";
     let mut desktop = Desktop::start_with(800, 600, "", idle);
-    // The dimmed screen has less than half of its light.
-    let light = |picture: &desktop::Picture| u32::from(picture.pixel(400, 300)[0]);
+    // The dimmed screen has less than half of its light. The pointer never covers this place.
+    let light = |picture: &desktop::Picture| u32::from(picture.pixel(600, 450)[0]);
     let before = light(&desktop.picture());
     assert!(desktop.picture_with(|picture| light(picture) * 2 < before).is_none());
     desktop.pointer(100, 100);
@@ -1143,4 +1147,73 @@ fn the_background_is_sharp_behind_windows_and_blurred_behind_the_lock_screen() {
 
 fn rgba([red, green, blue]: [u8; 3]) -> image::Rgba<u8> {
     image::Rgba([red, green, blue, 255])
+}
+
+#[test]
+fn an_x11_app_opens_as_a_window() {
+    let mut desktop = Desktop::start(800, 600);
+    assert!(desktop.programs().iter().all(|(name, _)| name != "xwayland-satellite"));
+    let old = Old::open(&desktop, "Old", RED, (300, 200));
+    let state = desktop.wait(|state| state.windows.iter().any(|window| window.focused));
+    assert_eq!((&*state.windows[0].title, &*state.windows[0].app_id), ("Old", "Old"));
+    assert_eq!(
+        desktop.picture_with(|picture| picture.area_of(RED) == Some((9, 35, 300, 200))),
+        None
+    );
+    desktop.press(&[A]);
+    assert_eq!(old.key(), A);
+}
+
+#[test]
+fn an_x11_menu_sees_the_end_of_the_work_in_its_app() {
+    let mut desktop = Desktop::start(800, 600);
+    let old = Old::open(&desktop, "Old", RED, (300, 200));
+    desktop.wait(|state| state.windows.iter().any(|window| window.focused));
+    let is_outside = |(x, y): (i16, i16)| x >= 300 && y >= 200;
+
+    desktop.pointer(100, 100);
+    let menu = old.open_menu((20, 30), (100, 60), BLUE);
+    assert_eq!(
+        desktop.picture_with(|picture| picture.area_of(BLUE) == Some((29, 65, 100, 60))),
+        None
+    );
+    desktop.click(BUTTON_LEFT);
+    assert_eq!(old.click(), (91, 65));
+    desktop.pointer(700, 500);
+    desktop.click(BUTTON_LEFT);
+    assert!(is_outside(old.click()));
+    old.close_menu(menu);
+
+    // The focus also leaves the app by a key.
+    let _native = App::open(&desktop, "Notes", GREEN, (300, 200));
+    desktop.wait(|state| state.windows.len() == 2 && state.windows[1].focused);
+    desktop.press(&[SUPER, K]);
+    desktop.wait(|state| state.windows[0].focused);
+    old.open_menu((20, 30), (100, 60), BLUE);
+    desktop.picture_with(|picture| picture.area_of(BLUE).is_some());
+    desktop.press(&[SUPER, J]);
+    assert!(is_outside(old.click()));
+}
+
+#[test]
+fn x11_apps_can_start_after_a_crash_of_their_server() {
+    let mut desktop = Desktop::start(800, 600);
+    let display = desktop.display();
+    let _first = Old::open(&desktop, "First", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    let programs = desktop.programs();
+    let (_, process) = programs.iter().find(|(name, _)| name == "xwayland-satellite").unwrap();
+    let process = Pid::from_raw(i32::try_from(*process).unwrap()).unwrap();
+    kill_process(process, Signal::KILL).unwrap();
+    desktop.wait(|state| state.windows.is_empty());
+
+    let _second = Old::open(&desktop, "Second", GREEN, (300, 200));
+    desktop.wait(|state| state.windows.first().is_some_and(|window| window.title == "Second"));
+    desktop.press(&[SUPER, SHIFT, ESCAPE]);
+    assert!(desktop.ended());
+    let number = display.trim_start_matches(':');
+    for path in [format!("/tmp/.X11-unix/X{number}"), format!("/tmp/.X{number}-lock")] {
+        let owner = fs::read_to_string(&path).unwrap_or_default();
+        assert!(!Path::new(&path).exists(), "{path} still exists with {owner}");
+    }
 }

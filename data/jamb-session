@@ -8,7 +8,7 @@ fi
 clean() {
   systemctl --user stop jamb.target
   systemctl --user unset-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE \
-    JAMB_SOCKET JAMB_COMPONENTS_DISPLAY
+    JAMB_SOCKET JAMB_COMPONENTS_DISPLAY DISPLAY _JAVA_AWT_WM_NONREPARENTING
 }
 
 clean

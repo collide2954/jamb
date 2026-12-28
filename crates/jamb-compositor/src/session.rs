@@ -9,6 +9,7 @@ use std::{env, process, thread};
 use crate::backend::Kind;
 use crate::settings::List;
 use crate::state::{Jamb, Sockets};
+use crate::x11::X11;
 
 /// The variable with the Wayland socket for the components of Jamb.
 const COMPONENTS: &str = "JAMB_COMPONENTS_DISPLAY";
@@ -19,14 +20,24 @@ const COMPONENT_FOLDER: &str = "/usr/libexec";
 /// The folders in which PAM looks for a service.
 const PAM_FOLDERS: [&str; 2] = ["/etc/pam.d", "/usr/lib/pam.d"];
 
-pub fn environment(sockets: &Sockets, control: &Path) -> Vec<(&'static str, String)> {
-    vec![
+pub fn environment(
+    sockets: &Sockets,
+    control: &Path,
+    x11: Option<&X11>,
+) -> Vec<(&'static str, String)> {
+    let mut environment = vec![
         ("WAYLAND_DISPLAY", sockets.apps.clone()),
         (COMPONENTS, sockets.components.clone()),
         (jamb_control::SOCKET, control.to_string_lossy().into_owned()),
         ("XDG_CURRENT_DESKTOP", "jamb".to_owned()),
         ("XDG_SESSION_TYPE", "wayland".to_owned()),
-    ]
+    ];
+    if let Some(x11) = x11 {
+        environment.push(("DISPLAY", x11.name()));
+        // Without this, the window of a Java app stays empty.
+        environment.push(("_JAVA_AWT_WM_NONREPARENTING", "1".to_owned()));
+    }
+    environment
 }
 
 /// Starts the components that always run. systemd does this in a session, and starts them again after a crash.
@@ -122,7 +133,8 @@ pub fn spawn(jamb: &Jamb, app: &str, program: &[String]) {
     } else {
         Command::new(name)
     };
-    command.args(arguments).envs(jamb.environment.iter().cloned()).env_remove("DISPLAY");
+    // The outer desktop of a window can have a display too.
+    command.args(arguments).env_remove("DISPLAY").envs(jamb.environment.iter().cloned());
     run(command);
 }
 
@@ -159,7 +171,7 @@ fn name(command: &Command) -> String {
     command.get_program().to_string_lossy().into_owned()
 }
 
-fn report(result: &std::io::Result<process::ExitStatus>, command: &Command) {
+pub fn report(result: &std::io::Result<process::ExitStatus>, command: &Command) {
     match result {
         Ok(status) if status.success() => {}
         Ok(status) => tracing::warn!("{} ended with {status}", name(command)),

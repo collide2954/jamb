@@ -14,8 +14,9 @@ use crate::overlay::Kind;
 use crate::session;
 use crate::settings::Action;
 use crate::state::{Jamb, Resize};
+use crate::x11::is_same_app;
 
-const BUTTON_LEFT: u32 = 0x110;
+pub const BUTTON_LEFT: u32 = 0x110;
 const BUTTON_RIGHT: u32 = 0x111;
 
 /// The width of the area around a window that resizes it.
@@ -232,6 +233,7 @@ impl Jamb {
                 window = self.space.element_under(at).map(|(window, _)| window.clone());
             }
         }
+        let focused = self.keyboard.current_focus();
         let id = window.and_then(|window| self.id_of(window.toplevel()?.wl_surface()));
         let edge = if self.surface_at(at).is_none() { self.edge_at(at) } else { None };
         let (x, y) = (round(at.x), round(at.y));
@@ -240,6 +242,13 @@ impl Jamb {
             self.desk.focus(id);
         }
         self.arrange();
+        let next = self.surface_at(at).map(|(surface, _)| surface);
+        if let Some(last) = focused
+            && next.is_none_or(|next| !is_same_app(&last, &next))
+        {
+            self.left = None;
+            self.click_outside(last);
+        }
 
         let with_super = self.keyboard.modifier_state().logo;
         match (id, edge, button) {

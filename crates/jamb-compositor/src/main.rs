@@ -20,6 +20,7 @@ mod session;
 mod settings;
 mod shell;
 mod state;
+mod x11;
 
 use std::env;
 use std::process::ExitCode;

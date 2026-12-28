@@ -51,6 +51,7 @@ use crate::levels::Levels;
 use crate::lock::Lock;
 use crate::overlay::Overlay;
 use crate::settings::Settings;
+use crate::x11::{X11, is_same_app};
 use crate::{session, shell};
 
 /// The delay and the rate of the key repetition.
@@ -69,6 +70,8 @@ pub struct Jamb {
     pub protocols: Protocols,
     /// The variables for the programs that the compositor starts.
     pub environment: Vec<(&'static str, String)>,
+    /// The display for X11 apps, if the program for it is installed.
+    pub x11: Option<X11>,
 
     pub desk: Desk,
     pub space: Space<Window>,
@@ -77,6 +80,8 @@ pub struct Jamb {
     pub menu: Option<PopupGrab<Self>>,
     /// A menu has closed since the last group of events.
     pub menu_closed: bool,
+    /// The window that has lost the focus to another app. It can still have an open menu.
+    pub left: Option<WlSurface>,
     pub windows: BTreeMap<WindowId, Opened>,
     /// Windows without a first frame, whose size is still unknown.
     pub unopened: Vec<Window>,
@@ -213,7 +218,9 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         .context("The keyboard layout is not valid")?;
     let pointer = seat.add_pointer();
     let control = Control::listen(&events.handle(), &folder.0.join("control"))?;
-    let environment = session::environment(&sockets, control.path());
+    let x11 = X11::listen(&events.handle());
+    let x11 = x11.inspect_err(|error| tracing::warn!("X11 apps cannot run: {error:#}")).ok();
+    let environment = session::environment(&sockets, control.path(), x11.as_ref());
 
     let mut backend = Backend::new(kind)?;
     let programs = Programs::new(backend.renderer())?;
@@ -233,11 +240,13 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         control,
         protocols,
         environment,
+        x11,
         desk: Desk::new(BAR_HEIGHT),
         space: Space::default(),
         popups: PopupManager::default(),
         menu: None,
         menu_closed: false,
+        left: None,
         windows: BTreeMap::new(),
         unopened: Vec::new(),
         bars: Vec::new(),
@@ -337,6 +346,7 @@ impl Jamb {
             self.focus_keyboard();
             self.refresh_pointer();
         }
+        self.close_left_menus();
         let queued: Vec<Output> = self
             .frames
             .iter()
@@ -480,6 +490,9 @@ impl Jamb {
         let surface = window.and_then(|window| Some(window.toplevel()?.wl_surface().clone()));
         if self.keyboard.current_focus() != surface {
             let keyboard = self.keyboard.clone();
+            let next = surface.as_ref();
+            let is_left = |last: &WlSurface| next.is_none_or(|next| !is_same_app(last, next));
+            self.left = keyboard.current_focus().filter(is_left);
             keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
         }
     }

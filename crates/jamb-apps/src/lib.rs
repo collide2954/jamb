@@ -19,6 +19,19 @@ pub struct App {
     pub words: Vec<String>,
     /// The program with its arguments.
     pub program: Vec<String>,
+    /// The ID of its windows if it differs from `id`, as for many X11 apps.
+    pub window_class: Option<String>,
+}
+
+/// Returns the name of the app of a window, or else the last part of the ID of the window.
+pub fn name_of(app_id: &str, apps: &[App]) -> String {
+    let by_id = || apps.iter().find(|app| app.id.eq_ignore_ascii_case(app_id));
+    let is_class = |class: &String| class.eq_ignore_ascii_case(app_id);
+    let by_class = || apps.iter().find(|app| app.window_class.as_ref().is_some_and(is_class));
+    by_id().or_else(by_class).map_or_else(
+        || app_id.rsplit('.').next().unwrap_or_default().to_owned(),
+        |app| app.name.clone(),
+    )
 }
 
 /// The languages of the user, as the names of the keys in a desktop file have them. The best one is first.
@@ -143,7 +156,9 @@ fn parse(id: &str, text: &str, languages: &Languages) -> Option<App> {
     if is_true("Terminal") {
         program.splice(0..0, TERMINAL.map(str::to_owned));
     }
-    Some(App { id: id.to_owned(), name, words, program })
+    let window_class = entry.get("StartupWMClass").filter(|class| !class.is_empty());
+    let window_class = window_class.map(|class| unescape(class));
+    Some(App { id: id.to_owned(), name, words, program, window_class })
 }
 
 /// Replaces the escape sequences of a value.
@@ -283,6 +298,29 @@ mod tests {
             read(&[own.path().into(), shared.path().into(), "/nonexistent".into()], &english());
         let found: Vec<_> = apps.iter().map(|app| (app.id.as_str(), app.name.as_str())).collect();
         assert_eq!(found, [("kde-c", "Editor"), ("a", "zebra")]);
+    }
+
+    #[test]
+    fn a_window_belongs_to_an_app_by_its_id_or_its_class() {
+        let app = |id: &str, name: &str, class: &str| {
+            let text =
+                EDITOR.replace("Name=Editor", &format!("Name={name}\nStartupWMClass={class}"));
+            parse(id, &text, &english()).unwrap()
+        };
+        let apps = [
+            app("chrome-notes", "Notes", "Gimp"),
+            app("gimp", "GIMP", "gimp-3.0"),
+            app("org.example.Mail", "Mail", ""),
+        ];
+        for (app_id, name) in [
+            ("Gimp", "GIMP"),
+            ("Gimp-3.0", "GIMP"),
+            ("org.example.mail", "Mail"),
+            ("org.example.Other", "Other"),
+            ("", ""),
+        ] {
+            assert_eq!(name_of(app_id, &apps), name, "{app_id}");
+        }
     }
 
     #[test]

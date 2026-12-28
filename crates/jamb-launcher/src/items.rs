@@ -1,6 +1,6 @@
 //! The rows of the lists and the filter, without any widgets.
 
-use jamb_apps::App;
+use jamb_apps::{App, name_of};
 use jamb_control::{Action, Command, State, Window};
 
 /// The highest number of rows on the screen.
@@ -84,11 +84,7 @@ fn windows<'a>(state: &'a State, apps: &'a [App]) -> impl Iterator<Item = Item> 
         state.recent.iter().filter_map(find).partition(|window| window.focused);
     let shown = state.outputs.iter().find(|output| output.active).map(|output| output.workspace);
     others.into_iter().chain(focused).map(move |window| {
-        let known = apps.iter().find(|app| app.id.eq_ignore_ascii_case(&window.app_id));
-        let app = known.map_or_else(
-            || window.app_id.rsplit('.').next().unwrap_or_default().to_owned(),
-            |app| app.name.clone(),
-        );
+        let app = name_of(&window.app_id, apps);
         let title = window.title.trim();
         let mut item = Item::new(
             if title.is_empty() { app.clone() } else { title.to_owned() },
@@ -196,6 +192,7 @@ mod tests {
             name: name.into(),
             words: words.iter().map(|word| (*word).into()).collect(),
             program: program.split(' ').map(str::to_owned).collect(),
+            window_class: None,
         }
     }
 

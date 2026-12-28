@@ -110,6 +110,16 @@ impl Desktop {
         programs
     }
 
+    /// Returns the display for X11 apps. Its lock file has the process of the compositor.
+    pub fn display(&self) -> String {
+        let process = self.process.id().to_string();
+        let owns = |number: &u32| {
+            fs::read_to_string(format!("/tmp/.X{number}-lock"))
+                .is_ok_and(|owner| owner.trim() == process)
+        };
+        format!(":{}", (0..100).find(owns).unwrap())
+    }
+
     pub fn socket(&self, name: &str) -> PathBuf {
         self.folder.path().join(name)
     }

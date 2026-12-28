@@ -3,7 +3,7 @@
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, button, checkbox, column, container, row, space, text};
 use iced::{Alignment, Border, Element, Fill, Font, Size};
-use jamb_apps::App;
+use jamb_apps::{App, name_of};
 use jamb_control::State;
 use jamb_look::{
     Colors, HEADER_HEIGHT, RADIUS, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE, SPACE_GROUPS, SPACE_INSIDE,
@@ -60,7 +60,7 @@ struct Row {
 impl Dialog {
     pub fn new(app_id: &str, kinds: Kinds, can_last: bool, state: &State, apps: &[App]) -> Self {
         let app =
-            if app_id.is_empty() { "an unknown app".to_owned() } else { app_name(app_id, apps) };
+            if app_id.is_empty() { "an unknown app".to_owned() } else { name_of(app_id, apps) };
         let mut dialog = Self {
             kinds,
             heading: heading(kinds, &app),
@@ -248,20 +248,11 @@ fn heading(kinds: Kinds, app: &str) -> String {
     cut(&format!("{start} {app}"), WIDTH - 2.0 * SPACE, jamb_widgets::measure_bold)
 }
 
-/// Returns the name of an app from its desktop file, or else the last part of its ID.
-fn app_name(app_id: &str, apps: &[App]) -> String {
-    let known = apps.iter().find(|app| app.id.eq_ignore_ascii_case(app_id));
-    known.map_or_else(
-        || app_id.rsplit('.').next().unwrap_or(app_id).to_owned(),
-        |app| app.name.clone(),
-    )
-}
-
 fn describe(source: Source, apps: &[App]) -> Row {
     let (name, app) = match &source {
         Source::Screen(name) => (format!("Screen {name}"), String::new()),
         Source::Window(window) => {
-            let app = app_name(&window.app_id, apps);
+            let app = name_of(&window.app_id, apps);
             match window.title.trim() {
                 "" if app.is_empty() => ("Untitled".to_owned(), app),
                 "" => (app, String::new()),
@@ -304,6 +295,7 @@ mod tests {
             name: name.into(),
             words: Vec::new(),
             program: Vec::new(),
+            window_class: None,
         };
         vec![app("org.example.Editor", "Text Editor"), app("org.example.Call", "Video Calls")]
     }
