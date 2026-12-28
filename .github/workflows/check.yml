@@ -30,6 +30,8 @@ jobs:
         with:
           name: packages
           path: packages
+      # The program for passwords hides its memory from other programs. The right to trace programs shows its size.
       - run: |
-          sudo podman run --rm --init --volume "$PWD:/source:ro" --volume "$PWD/packages:/packages:ro" \
+          sudo podman run --rm --init --cap-add SYS_PTRACE \
+            --volume "$PWD:/source:ro" --volume "$PWD/packages:/packages:ro" \
             build /source/packaging/memory.sh /packages

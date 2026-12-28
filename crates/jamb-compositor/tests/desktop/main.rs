@@ -1223,10 +1223,7 @@ fn a_dialog_for_a_password_waits_for_its_answer() {
 
     drop(dialog);
     app.wait(|event| *event == Event::Focus(true));
-    let p = desktop.request_picture();
-    thread::sleep(Duration::from_secs(1));
-    fs::copy(p, "/target/dbg.png").unwrap();
-    assert_eq!(desktop.picture().pixel(100, 100), RED);
+    assert_eq!(desktop.picture_with(|picture| picture.pixel(100, 100) == RED), None);
 }
 
 #[test]
