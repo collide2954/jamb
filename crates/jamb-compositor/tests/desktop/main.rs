@@ -2,6 +2,7 @@
 #![expect(clippy::unwrap_used, reason = "A test ends at the first unexpected result")]
 
 mod app;
+mod cards;
 mod desktop;
 mod memory;
 mod monitors;

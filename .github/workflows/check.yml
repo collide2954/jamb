@@ -34,4 +34,4 @@ jobs:
       - run: |
           sudo podman run --rm --init --cap-add SYS_PTRACE \
             --volume "$PWD:/source:ro" --volume "$PWD/packages:/packages:ro" \
-            build /source/packaging/memory.sh /packages
+            build /source/packaging/installed.sh /packages

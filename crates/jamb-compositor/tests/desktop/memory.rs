@@ -30,7 +30,7 @@ impl Drop for Prompt {
 }
 
 #[test]
-#[ignore = "It needs the installed packages, so packaging/memory.sh runs it"]
+#[ignore = "It needs the installed packages, so packaging/installed.sh runs it"]
 fn the_programs_that_always_run_stay_below_the_limit() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("picture.png");

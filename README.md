@@ -42,7 +42,8 @@ podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 commit. CI does the same for each commit, and its run has them as the file `packages`.
 
 The compositor, the bar, the notifications and the program that waits for password requests may use 200 MB together,
-with ten open windows. `packaging/memory.sh` measures the packages, and CI fails above the limit.
+with ten open windows. `packaging/installed.sh PACKAGES` installs the packages in the container and measures this. It also
+tests the cards of short notifications. CI runs it for each commit.
 
 ## Try it in a window
 
