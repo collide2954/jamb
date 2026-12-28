@@ -1474,6 +1474,7 @@ dependencies = [
  "anyhow",
  "futures",
  "image",
+ "jamb-apps",
  "jamb-control",
  "jamb-desk",
  "jamb-look",
@@ -1524,6 +1525,7 @@ name = "jamb-desk"
 version = "2026.12.1"
 dependencies = [
  "proptest",
+ "serde",
 ]
 
 [[package]]

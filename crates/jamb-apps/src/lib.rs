@@ -23,12 +23,17 @@ pub struct App {
     pub window_class: Option<String>,
 }
 
-/// Returns the name of the app of a window, or else the last part of the ID of the window.
-pub fn name_of(app_id: &str, apps: &[App]) -> String {
+/// Returns the app of a window.
+pub fn find<'a>(app_id: &str, apps: &'a [App]) -> Option<&'a App> {
     let by_id = || apps.iter().find(|app| app.id.eq_ignore_ascii_case(app_id));
     let is_class = |class: &String| class.eq_ignore_ascii_case(app_id);
     let by_class = || apps.iter().find(|app| app.window_class.as_ref().is_some_and(is_class));
-    by_id().or_else(by_class).map_or_else(
+    by_id().or_else(by_class)
+}
+
+/// Returns the name of the app of a window, or else the last part of the ID of the window.
+pub fn name_of(app_id: &str, apps: &[App]) -> String {
+    find(app_id, apps).map_or_else(
         || app_id.rsplit('.').next().unwrap_or_default().to_owned(),
         |app| app.name.clone(),
     )

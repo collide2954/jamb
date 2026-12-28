@@ -133,6 +133,16 @@ Some apps support only X11. Their windows appear like all others, through
 [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite). It starts with the first X11 app and then needs
 about 32 MB. X11 apps can read the keys of each other, but not those of Wayland apps.
 
+## After a crash
+
+If the compositor crashes, all apps end with it. The session then starts again behind the lock screen, and Jamb opens the same
+apps, each one once. For 30 seconds, a new window gets the place, the workspace and the state of an earlier window of its app.
+Jamb does not restore the documents in the windows, because only the app knows them. After a second crash within a minute, the
+login screen appears.
+
+`$XDG_RUNTIME_DIR/jamb-session.toml` has the apps and the places of their windows, but not their titles. It is in the memory of
+the computer, and the end of the session removes it.
+
 ## Keys
 
 | Keys | Action |

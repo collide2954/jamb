@@ -163,6 +163,11 @@ impl Jamb {
             awake: self.idle.awake,
         };
         self.control.report(state);
+        self.keep_session();
+    }
+
+    pub fn app_id_of(&self, id: WindowId) -> Option<String> {
+        Some(app_id(&self.windows.get(&id)?.window))
     }
 
     /// Handles a new frame of a window.
@@ -232,6 +237,7 @@ impl Jamb {
         self.unopened.remove(index);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.desk.open(id, (size.w, size.h));
+        self.restore_window(id, &app_id(&window));
         let handle = self.captures.windows.new_toplevel::<Self>(title(&window), app_id(&window));
         self.windows.insert(id, Opened { window, handle, edge: Edge::default(), resize: None });
         self.arrange();

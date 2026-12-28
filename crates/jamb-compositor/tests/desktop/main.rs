@@ -834,6 +834,37 @@ fn lock(desktop: &mut Desktop) -> App {
 }
 
 #[test]
+fn a_session_comes_back_after_a_crash() {
+    let mut desktop = Desktop::start(800, 600);
+    desktop.install("org.example.Notes");
+    let mut notes = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.press(&[SUPER, UP]);
+    notes.wait(|event| matches!(event, Event::Size(782, 556)));
+    let _maps = App::open(&desktop, "Maps", BLUE, (200, 100));
+    desktop.wait(|state| state.windows.len() == 2);
+    desktop.wait_for_text("jamb-session.toml", "org.example.Maps");
+
+    // The session is locked from the start, and the app of a window starts again.
+    desktop.crash(800, 600);
+    assert!(desktop.wait(|_| true).locked);
+    desktop.wait_for_text("org.example.Notes-started", "start");
+
+    // The windows have their places again, also when they open in another order.
+    let _maps = App::open(&desktop, "Maps", BLUE, (200, 100));
+    let mut notes = App::open(&desktop, "Notes", RED, (300, 200));
+    notes.wait(|event| matches!(event, Event::Size(782, 556)));
+    let state = desktop.wait(|state| state.windows.len() == 2);
+    assert!(state.locked);
+    let maps = state.windows.iter().find(|window| window.app_id == "org.example.Maps").unwrap();
+    assert_eq!(state.recent.first(), Some(&maps.id));
+
+    // A window without an earlier one opens above them as usual.
+    let _more = App::open(&desktop, "Notes", GREEN, (300, 200));
+    let state = desktop.wait(|state| state.windows.len() == 3);
+    assert_eq!(state.recent.first(), state.windows.last().map(|window| &window.id));
+}
+
+#[test]
 fn a_locked_session_shows_only_the_lock_screen() {
     let mut desktop = Desktop::start(800, 600);
     let _bar = App::open_component(&desktop, "HEADLESS-1", BLUE);

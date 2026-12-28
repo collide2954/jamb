@@ -1,5 +1,7 @@
 //! Halves, thirds and quarters of the screen.
 
+use serde::{Deserialize, Serialize};
+
 use crate::{GAP, LINE, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -11,20 +13,20 @@ pub enum Direction {
 }
 
 /// The edge of the screen at which a placed window stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Side {
     Left,
     Right,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Width {
     Half,
     Third,
     TwoThirds,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Row {
     Full,
     Top,
@@ -32,7 +34,7 @@ pub enum Row {
 }
 
 /// The part of the screen that a placed window fills.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Place {
     Maximized,
     Part { side: Side, width: Width, row: Row },

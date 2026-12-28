@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs Jamb with the environment of a login shell, until the user logs out.
+# Runs Jamb with the environment of a login shell, until the user logs out. After a crash, Jamb starts again behind the lock
+# screen and opens the same apps.
 if [ "${1:-}" != --login-shell ]; then
   exec "${SHELL:-/bin/sh}" -l -c 'exec /usr/bin/jamb-session --login-shell'
 fi
@@ -11,8 +12,20 @@ clean() {
     JAMB_SOCKET JAMB_COMPONENTS_DISPLAY DISPLAY _JAVA_AWT_WM_NONREPARENTING
 }
 
-clean
-/usr/bin/jamb-compositor --session
-status=$?
-clean
-exit "$status"
+again=
+while true; do
+  clean
+  start=$(date +%s)
+  /usr/bin/jamb-compositor --session ${again:+"$again"}
+  status=$?
+  clean
+  # 143 is the result of SIGTERM, which ends the whole session.
+  if [ "$status" -eq 0 ] || [ "$status" -eq 143 ]; then
+    exit "$status"
+  fi
+  # A fault that comes back at once would repeat without an end, so the login screen appears.
+  if [ -n "$again" ] && [ $(($(date +%s) - start)) -lt 60 ]; then
+    exit "$status"
+  fi
+  again=--again
+done

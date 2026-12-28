@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
@@ -56,7 +56,7 @@ impl Desktop {
     }
 
     fn run(
-        mut process: Process,
+        process: Process,
         (width, height): (u32, u32),
         appearance: &str,
         compositor: &str,
@@ -66,22 +66,58 @@ impl Desktop {
         fs::create_dir_all(&settings).unwrap();
         fs::write(settings.join("appearance.toml"), appearance).unwrap();
         fs::write(settings.join("compositor.toml"), compositor).unwrap();
+        let (process, sender, states) = Self::launch(process, folder.path(), (width, height));
+        let mut desktop = Self { process, folder, sender, states, state: None };
+        desktop.wait(|state| !state.outputs.is_empty());
+        desktop
+    }
+
+    /// Kills the compositor and starts it again, as the script of the session does after a crash.
+    pub fn crash(&mut self, width: u32, height: u32) {
+        self.process.kill().unwrap();
+        self.process.wait().unwrap();
+        let mut process = Process::new(env!("CARGO_BIN_EXE_jamb-compositor"));
+        process.env("JAMB_BAR", "none").env("JAMB_NOTIFICATIONS", "none").arg("--again");
+        (self.process, self.sender, self.states) =
+            Self::launch(process, self.folder.path(), (width, height));
+        self.state = None;
+        self.wait(|state| !state.outputs.is_empty());
+    }
+
+    /// Installs an app that only writes its start to the file `NAME-started`.
+    pub fn install(&self, name: &str) {
+        let folder = self.folder.path().join("data/applications");
+        fs::create_dir_all(&folder).unwrap();
+        let file = self.folder.path().join(format!("{name}-started"));
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName={name}\nExec=sh -c \"echo start >> {}\"\n",
+            file.display()
+        );
+        fs::write(folder.join(format!("{name}.desktop")), entry).unwrap();
+    }
+
+    fn launch(
+        mut process: Process,
+        folder: &Path,
+        (width, height): (u32, u32),
+    ) -> (Child, Sender, Receiver<State>) {
         let process = process
             .args(["--headless", &format!("{width}x{height}")])
-            .env("XDG_RUNTIME_DIR", folder.path())
-            .env("XDG_CONFIG_HOME", folder.path().join("config"))
+            .env("XDG_RUNTIME_DIR", folder)
+            .env("XDG_CONFIG_HOME", folder.join("config"))
+            .env("XDG_DATA_HOME", folder.join("data"))
             // The tests open the window of the launcher themselves.
             .env("JAMB_LAUNCHER", "/usr/bin/true")
             .env("JAMB_CONTROLS", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/panel.sh"))
             // The program for the lock screen waits for the test, which opens its window.
             .env("JAMB_LOCK", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/lock.sh"))
-            .env("JAMB_TEST", folder.path())
+            .env("JAMB_TEST", folder)
             // A test must not change the volume of the computer.
             .env("PATH", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/bin:/usr/bin:/bin"))
             .stdin(Stdio::null())
             .spawn()
             .unwrap();
-        let control = folder.path().join("jamb-wayland-1/control");
+        let control = folder.join("jamb-wayland-1/control");
         let start = Instant::now();
         let (sender, states) = loop {
             if let Ok(connection) = connect_to(&control) {
@@ -98,9 +134,7 @@ impl Desktop {
                 }
             }
         });
-        let mut desktop = Self { process, folder, sender, states: received, state: None };
-        desktop.wait(|state| !state.outputs.is_empty());
-        desktop
+        (process, sender, received)
     }
 
     /// Returns the name and the process of the compositor and of each component that it has started, by name.
@@ -189,6 +223,16 @@ impl Desktop {
         }
     }
 
+    /// Waits until a file contains a text.
+    pub fn wait_for_text(&self, name: &str, text: &str) {
+        let path = self.folder.path().join(name);
+        let start = Instant::now();
+        while !fs::read_to_string(&path).is_ok_and(|content| content.contains(text)) {
+            assert!(start.elapsed() < PATIENCE, "{name} does not contain {text}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Waits until the compositor has started the lock screen this many times.
     pub fn wait_for_lock_screens(&self, number: usize) {
         let start = Instant::now();
@@ -266,7 +310,7 @@ impl std::fmt::Debug for Picture {
 }
 
 impl Picture {
-    fn read(path: &std::path::Path) -> Self {
+    fn read(path: &Path) -> Self {
         let mut reader =
             png::Decoder::new(BufReader::new(File::open(path).unwrap())).read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];

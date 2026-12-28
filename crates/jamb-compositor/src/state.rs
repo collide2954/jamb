@@ -51,6 +51,7 @@ use crate::idle::Idle;
 use crate::levels::Levels;
 use crate::lock::Lock;
 use crate::overlay::Overlay;
+use crate::restore::Restore;
 use crate::settings::Settings;
 use crate::x11::{X11, is_same_app};
 use crate::{apps, session, shell};
@@ -75,6 +76,7 @@ pub struct Jamb {
     pub x11: Option<X11>,
 
     pub desk: Desk,
+    pub restore: Restore,
     pub space: Space<Window>,
     pub popups: PopupManager,
     /// The grab of the last menu.
@@ -205,8 +207,8 @@ enum Frame {
     },
 }
 
-/// Runs the compositor until the user logs out.
-pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
+/// Runs the compositor until the user logs out. After a crash, it starts locked and opens the same apps again.
+pub fn run(kind: &Kind, again: bool, program: &[String]) -> Result<()> {
     let mut events: EventLoop<'static, Jamb> = EventLoop::try_new()?;
     let display: Display<Jamb> = Display::new()?;
     let handle = display.handle();
@@ -232,6 +234,12 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
     let levels = Levels::new(&events.handle())?;
     let captures = Captures::new(&handle);
 
+    let mut desk = Desk::new(BAR_HEIGHT);
+    let mut restore = Restore::new(matches!(kind, Kind::Window));
+    if again {
+        restore.read(&mut desk);
+    }
+
     let mut jamb = Jamb {
         display: handle,
         events: events.handle(),
@@ -244,7 +252,8 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         protocols,
         environment,
         x11,
-        desk: Desk::new(BAR_HEIGHT),
+        desk,
+        restore,
         space: Space::default(),
         popups: PopupManager::default(),
         menu: None,
@@ -278,12 +287,20 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
     };
     Backend::start(&mut jamb)?;
     jamb.start_idle();
+    if again {
+        jamb.lock(false);
+        // The user can be away, so the session never opens without its password.
+        anyhow::ensure!(jamb.is_locked(), "The session cannot start again without a lock screen");
+        jamb.restore_session();
+    }
     session::start(&jamb, kind);
     if !program.is_empty() {
         let app = apps::app_of(program);
         apps::spawn(&jamb, app, app, program);
     }
-    events.run(None, &mut jamb, Jamb::finish_events).context("The event loop ended")
+    events.run(None, &mut jamb, Jamb::finish_events).context("The event loop ended")?;
+    jamb.restore.forget();
+    Ok(())
 }
 
 /// The names of the two Wayland sockets.

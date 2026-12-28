@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use std::collections::HashMap;
 
 use crate::{Direction, Place, Rect, open};
@@ -15,8 +17,10 @@ pub struct Output {
     pub workspace: u8,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
+    /// It holds only in one session.
+    #[serde(skip)]
     pub id: WindowId,
     pub workspace: u8,
     pub place: Option<Place>,
@@ -160,6 +164,28 @@ impl Desk {
         let floating = Rect::new(x - area.x, y - area.y, size.0, size.1);
         self.windows.push(Window { id, workspace, place: None, hidden: false, floating });
         self.recent.insert(0, id);
+    }
+
+    /// Moves an open window to the workspace and the place of an earlier one.
+    pub fn restore(&mut self, earlier: Window) {
+        let is_valid = (1..=WORKSPACES).contains(&earlier.workspace);
+        if let Some(window) = self.window_mut(earlier.id).filter(|_| is_valid) {
+            *window = earlier;
+        }
+    }
+
+    /// Moves windows below all others. The first one of them was used last.
+    pub fn lower(&mut self, windows: &[WindowId]) {
+        self.recent.retain(|id| !windows.contains(id));
+        let open = |id: &&WindowId| self.windows.iter().any(|window| window.id == **id);
+        self.recent.extend(windows.iter().filter(open));
+    }
+
+    /// Sets the workspace that an output shows at its next connection.
+    pub fn remember(&mut self, output: &str, workspace: u8) {
+        if (1..=WORKSPACES).contains(&workspace) {
+            self.last.insert(output.to_owned(), workspace);
+        }
     }
 
     pub fn close(&mut self, id: WindowId) {
