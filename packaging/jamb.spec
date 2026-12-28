@@ -133,10 +133,14 @@ the user. The pictures go to the app through PipeWire.
 Summary:        Password dialog of Jamb
 Requires:       adwaita-sans-fonts
 Requires:       polkit
+# A click on the notification of a drive opens it with this.
+Requires:       xdg-utils
+Recommends:     udisks2
 
 %description prompt
 The dialog asks for a password when a program needs the rights of an
-administrator, or a password of the keyring, of an SSH key or of GnuPG.
+administrator, or a password of the keyring, of an SSH key, of GnuPG, of a VPN
+or of an encrypted drive. It also mounts the drives that the user plugs in.
 
 %prep
 %autosetup -a1

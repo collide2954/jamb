@@ -1,6 +1,7 @@
 //! The program that always runs. It receives the requests, and starts a dialog for each one.
 //!
-//! It opens no window itself, so it needs little memory. It never receives a password in a readable form.
+//! It opens no window itself, so it needs little memory. The passwords of administrators and of the keyring never reach it
+//! in a readable form. Those of networks and drives do, because their services want the answer from this program itself.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -14,21 +15,27 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::channel::oneshot;
 use futures::future;
 use futures::stream::{self, SelectAll, Stream, StreamExt};
-use serde::de::DeserializeOwned;
+use zbus::Connection;
 use zbus::connection::Builder;
-use zbus::{Connection, MatchRule, MessageStream, message};
 
 use crate::DIALOG;
+use crate::bus::{call_bus, follow};
+use crate::drives::{self, Desk};
 use crate::exchange::Key;
+use crate::keys::Keys;
+use crate::mounts::{self, Handler};
+use crate::network;
 use crate::polkit;
 use crate::program::Program;
 use crate::prompter::{self, Call, Method, Session};
 use crate::queue::{Client, Queue, Work};
+use crate::talk::Talks;
+use crate::wait::background;
 use crate::wire::{Answer, Question, Rights};
 
-/// The name of the bus itself.
-pub const BUS: &str = "org.freedesktop.DBus";
-const BUS_PATH: &str = "/org/freedesktop/DBus";
+/// The environment variable with the Wayland socket for the components of Jamb. The dialog needs it, but the other programs
+/// that this one starts need the usual socket.
+const DISPLAY: &str = "JAMB_COMPONENTS_DISPLAY";
 
 #[derive(Debug)]
 pub enum Event {
@@ -39,6 +46,14 @@ pub enum Event {
     /// polkit does not need the answer to the request with this number any more.
     Withdraw(String),
     Call(Call),
+    /// A part of this program has a question.
+    Ask {
+        talk: u64,
+        question: Question,
+        answer: oneshot::Sender<Option<Answer>>,
+    },
+    /// The talk with this number has ended.
+    HangUp(u64),
     /// A dialog has sent an answer.
     Answer(u64, Answer),
     /// A dialog has ended.
@@ -66,6 +81,9 @@ impl Dialog {
     ) -> Result<Self> {
         let mut command = Command::new(program);
         command.arg(DIALOG).stdin(Stdio::piped()).stdout(Stdio::piped());
+        if let Some(display) = env::var_os(DISPLAY) {
+            command.env("WAYLAND_DISPLAY", display);
+        }
         let mut process = command.spawn().context("Could not start the dialog")?;
         let input = process.stdin.take().context("The input of the dialog is missing")?;
         let output = process.stdout.take().context("The output of the dialog is missing")?;
@@ -110,6 +128,8 @@ struct Agent {
     dialog: Option<Dialog>,
     /// The requests of polkit that wait for their answer.
     rights: HashMap<String, oneshot::Sender<bool>>,
+    /// The questions of the talks that wait for their answer.
+    talks: HashMap<u64, oneshot::Sender<Option<Answer>>>,
     clients: Vec<(Client, Session)>,
     /// The clients whose end the program follows.
     followed: HashSet<String>,
@@ -118,7 +138,10 @@ struct Agent {
 pub fn run() -> Result<()> {
     zbus::block_on(async {
         let (events, received) = unbounded();
-        let system = connect_system(events.clone()).await;
+        let talks = Talks::new(events.clone());
+        let keys = connect_desk(&talks).await?;
+        let networks = network::Agent::new(talks.clone(), keys.clone());
+        let system = connect_system(events.clone(), networks).await;
         if let Err(error) = &system {
             eprintln!("No program can get the rights of an administrator: {error:#}");
         }
@@ -132,6 +155,9 @@ pub fn run() -> Result<()> {
         let calls = prompter::calls(&session).map(Event::Call).boxed();
         let name = session.request_name(prompter::NAME).await;
         name.context("Could not offer the service for the keyring")?;
+        if let Some(system) = system.clone() {
+            start_drives(Desk { system, keys, talks });
+        }
         let program = env::current_exe().context("The path of the program is missing")?;
         let mut agent = Agent::new(program, session, events);
         (agent.system, agent.authority) = (system, authority);
@@ -141,10 +167,43 @@ pub fn run() -> Result<()> {
     })
 }
 
-/// Connects to polkit, and follows its service.
-async fn connect_system(events: UnboundedSender<Event>) -> Result<(Connection, Events)> {
+/// Connects to the session bus for the drives and the networks. The service for the keyring has a connection of its own, on
+/// which it reads all calls itself.
+async fn connect_desk(talks: &Talks) -> Result<Keys> {
+    let handler = Handler::new(talks.clone());
+    let bus = Builder::session().serve_at(mounts::PATH, handler).build().await;
+    let bus = bus.context("Could not find the session bus")?;
+    if let Err(error) = bus.request_name(mounts::NAME).await {
+        // Apps then show dialogs of their own.
+        eprintln!("Could not offer the service for the passwords of drives: {error}");
+    }
+    Ok(Keys { bus })
+}
+
+/// Mounts the drives in a thread of its own. The rest works without it.
+fn start_drives(desk: Desk) {
+    background(async {
+        if let Err(error) = drives::run(desk).await {
+            eprintln!("Jamb does not mount drives any more: {error:#}");
+        }
+    });
+}
+
+/// Connects to polkit and to `NetworkManager`, and follows the service of polkit.
+async fn connect_system(
+    events: UnboundedSender<Event>,
+    networks: network::Agent,
+) -> Result<(Connection, Events)> {
     let agent = polkit::Agent { events };
-    let bus = Builder::system().serve_at(polkit::PATH, agent).build().await?;
+    let bus = Builder::system().serve_at(polkit::PATH, agent);
+    let bus = bus.serve_at(network::PATH, networks.clone()).build().await?;
+    let task = network::serve(bus.clone(), networks);
+    let task = async {
+        if let Err(error) = task.await {
+            eprintln!("Could not follow NetworkManager: {error}");
+        }
+    };
+    background(task);
     let changes = follow(&bus, polkit::NAME).await?.map(Event::Polkit).boxed();
     Ok((bus, changes))
 }
@@ -158,34 +217,6 @@ async fn register(bus: &Connection) -> Option<String> {
     call_bus(bus, "GetNameOwner", polkit::NAME).await.ok()
 }
 
-/// Returns a stream with each new owner of a name, which is empty if there is none.
-async fn follow(bus: &Connection, name: &str) -> zbus::Result<impl Stream<Item = String> + use<>> {
-    let rule = MatchRule::builder()
-        .msg_type(message::Type::Signal)
-        .sender(BUS)
-        .interface(BUS)
-        .member("NameOwnerChanged")
-        .add_arg(name.to_owned())
-        .build()?;
-    let changes = MessageStream::for_match_rule(rule, bus, None).await?;
-    Ok(changes.filter_map(|message| {
-        let change = message.and_then(|message| {
-            let (_, _, new) = message.body().deserialize::<(String, String, String)>()?;
-            Ok(new)
-        });
-        future::ready(change.ok())
-    }))
-}
-
-/// Calls a method of the bus with a name.
-pub async fn call_bus<T>(bus: &Connection, method: &str, name: &str) -> zbus::Result<T>
-where
-    T: DeserializeOwned + zbus::Type,
-{
-    let reply = bus.call_method(Some(BUS), BUS_PATH, Some(BUS), method, &name).await?;
-    reply.body().deserialize()
-}
-
 impl Agent {
     fn new(program: PathBuf, session: Connection, events: UnboundedSender<Event>) -> Self {
         Self {
@@ -197,6 +228,7 @@ impl Agent {
             queue: Queue::default(),
             dialog: None,
             rights: HashMap::new(),
+            talks: HashMap::new(),
             clients: Vec::new(),
             followed: HashSet::new(),
         }
@@ -228,6 +260,14 @@ impl Agent {
                 let (result, leaves) = self.call(call.client, call.method).await;
                 prompter::finish(&self.session, &call.message, result).await;
                 return leaves;
+            }
+            Event::Ask { talk, question, answer } => {
+                self.talks.insert(talk, answer);
+                self.queue.say(talk, question);
+            }
+            Event::HangUp(talk) => {
+                self.talks.remove(&talk);
+                self.queue.hang_up(talk);
             }
             Event::Answer(number, answer) => self.queue.answer(number, answer),
             Event::End(number) => self.queue.end(number),
@@ -340,6 +380,11 @@ impl Agent {
                     let _ = answer.send(right);
                 }
             }
+            Work::Tell(talk, answer) => {
+                if let Some(waiting) = self.talks.remove(&talk) {
+                    let _ = waiting.send(answer);
+                }
+            }
             Work::Reply(client, reply) => {
                 let session = self.clients.iter().find(|(other, _)| *other == client);
                 if let Some((_, session)) = session
@@ -366,6 +411,7 @@ mod tests {
     use std::os::unix::net::UnixStream;
 
     use tempfile::TempDir;
+    use zbus::MessageStream;
     use zbus::message::Type;
     use zbus::{Guid, ObjectPath, OwnedVariant, Variant, block_on};
 

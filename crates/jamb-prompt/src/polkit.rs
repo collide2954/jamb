@@ -10,7 +10,8 @@ use futures::channel::oneshot;
 use zbus::message::Header;
 use zbus::{Connection, DBusError, OwnedObjectPath, OwnedVariant, Variant, interface};
 
-use crate::agent::{Event, call_bus};
+use crate::agent::Event;
+use crate::bus::is_from;
 use crate::program::Program;
 use crate::wire::{Rights, limited};
 
@@ -42,8 +43,7 @@ pub struct Agent {
 impl Agent {
     /// Refuses all callers except polkit itself.
     async fn check(&self, header: &Header<'_>, bus: &Connection) -> Result<(), Error> {
-        let owner: String = call_bus(bus, "GetNameOwner", NAME).await?;
-        if header.sender().is_some_and(|sender| sender.as_str() == owner) {
+        if is_from(bus, header, NAME).await? {
             return Ok(());
         }
         Err(Error::Failed("Only polkit can request a password here".into()))

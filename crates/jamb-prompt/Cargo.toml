@@ -21,6 +21,7 @@ iced.workspace = true
 jamb-apps.workspace = true
 jamb-control.workspace = true
 jamb-look.workspace = true
+jamb-status.workspace = true
 jamb-widgets.workspace = true
 rustix.workspace = true
 serde.workspace = true

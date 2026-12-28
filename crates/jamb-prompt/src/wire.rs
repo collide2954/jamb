@@ -1,5 +1,7 @@
 //! The messages between the program that always runs and a dialog. Each one is a line with JSON.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::exchange::{Key, Zeros};
@@ -21,6 +23,55 @@ pub fn limited(text: &str) -> String {
 pub enum Question {
     Rights(Rights),
     Keyring(Box<Keyring>),
+    Fields(Fields),
+    Buttons(Buttons),
+}
+
+/// A password in a readable form. Reports of an error do not contain it.
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret")
+    }
+}
+
+/// A question for the password of a drive, or for the passwords of a network.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Fields {
+    pub heading: String,
+    pub text: String,
+    /// The reason why the last answer was wrong.
+    pub warning: String,
+    pub items: Vec<Field>,
+    /// The labels of the boxes. No box is chosen at the start.
+    pub choices: Vec<String>,
+    pub accept: String,
+    pub program: Option<Program>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Field {
+    pub label: String,
+    /// The text at the start.
+    pub value: Secret,
+    /// The field hides its text.
+    pub is_secret: bool,
+    /// The answer can leave it empty.
+    pub is_optional: bool,
+}
+
+/// A question that one of its buttons answers.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Buttons {
+    pub heading: String,
+    pub text: String,
+    /// The names of the buttons. The last one changes nothing.
+    pub names: Vec<String>,
+    /// The programs that are the reason for the question.
+    pub programs: Vec<Program>,
 }
 
 /// The question of polkit for an action.
@@ -77,11 +128,25 @@ pub enum Answer {
         /// The strength of the password between 0 and 10.
         strength: i32,
     },
+    /// The texts of the fields, and the state of each box. The dialog stays open until the program has checked them.
+    Fields { texts: Vec<Secret>, chosen: Vec<bool> },
+    /// The number of the pressed button.
+    Button(usize),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_contains_no_password() {
+        let answer = Answer::Fields { texts: vec![Secret("tiger".into())], chosen: Vec::new() };
+        assert!(!format!("{answer:?}").contains("tiger"));
+        assert_eq!(
+            serde_json::to_string(&answer).unwrap(),
+            r#"{"Fields":{"texts":["tiger"],"chosen":[]}}"#
+        );
+    }
 
     #[test]
     fn a_long_text_is_cut() {

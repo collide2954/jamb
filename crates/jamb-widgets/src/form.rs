@@ -8,25 +8,29 @@ use crate::{Icon, LINE, fill, flat, icon, paint};
 
 /// A field for a password, with a button that shows it.
 #[derive(Debug)]
-pub struct Password<'a, Message> {
+pub struct Password<'a, Message, OnInput = fn(String) -> Message> {
     /// The name of the field for the focus.
     pub id: &'static str,
     /// The text in an empty field.
     pub placeholder: String,
     pub value: &'a str,
     pub is_shown: bool,
-    pub on_input: fn(String) -> Message,
+    pub on_input: OnInput,
     pub on_submit: Message,
     /// The message of the button. Without it, the field has none.
     pub on_show: Option<Message>,
 }
 
-impl<'a, Message: Clone + 'a> Password<'a, Message> {
+impl<'a, Message, OnInput> Password<'a, Message, OnInput>
+where
+    Message: Clone + 'a,
+    OnInput: Fn(String) -> Message + Clone + 'a,
+{
     pub fn view(self, colors: Colors) -> Element<'a, Message> {
         let input = text_input(&self.placeholder, self.value)
             .id(self.id)
             .secure(!self.is_shown)
-            .on_input(self.on_input)
+            .on_input(self.on_input.clone())
             .on_paste(self.on_input)
             .on_submit(self.on_submit)
             .size(TEXT_SIZE)

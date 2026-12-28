@@ -1,6 +1,6 @@
 //! The order of the questions. Only one dialog is open, and the others wait.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::mem;
 
 use crate::wire::{Answer, Question};
@@ -18,6 +18,8 @@ enum Source {
     /// A request of polkit with its number.
     Rights(String),
     Client(Client),
+    /// A talk with its number.
+    Talk(u64),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +48,8 @@ pub enum Work {
         right: bool,
     },
     Reply(Client, Reply),
+    /// Answers the last question of a talk. Without an answer, the user has refused.
+    Tell(u64, Option<Answer>),
     /// The questions of a client have ended.
     End(Client),
 }
@@ -79,6 +83,8 @@ struct Open {
 pub struct Queue {
     clients: Vec<Prompter>,
     waiting: VecDeque<(Source, Question)>,
+    /// The talks whose dialog the user has closed during the check of an answer. This answers their next question.
+    closed: HashSet<u64>,
     open: Option<Open>,
     /// The number of dialogs since the start.
     dialogs: u64,
@@ -109,6 +115,29 @@ impl Queue {
         if self.open.as_ref().is_some_and(|open| matches!(open.source, Source::Rights(_))) {
             self.close();
         }
+        self.open_next();
+    }
+
+    /// Adds a question of a talk. It takes the place of the last one, also if that one still waits for its answer.
+    pub fn say(&mut self, talk: u64, question: Question) {
+        let source = Source::Talk(talk);
+        if self.closed.remove(&talk) {
+            self.work.push(Work::Tell(talk, None));
+        } else if let Some(open) = self.open.as_mut().filter(|open| open.source == source) {
+            open.asks = true;
+            self.work.push(Work::Show(question));
+        } else if let Some((_, last)) = self.waiting.iter_mut().find(|(it, _)| *it == source) {
+            *last = question;
+        } else {
+            self.waiting.push_back((source, question));
+            self.open_next();
+        }
+    }
+
+    /// Ends a talk.
+    pub fn hang_up(&mut self, talk: u64) {
+        self.closed.remove(&talk);
+        self.remove(&Source::Talk(talk));
         self.open_next();
     }
 
@@ -178,6 +207,9 @@ impl Queue {
             (Source::Client(client), Answer::Yes { exchange, chosen, strength }) => {
                 Work::Reply(client.clone(), Reply::Yes { exchange, chosen, strength })
             }
+            (Source::Talk(talk), answer @ (Answer::Fields { .. } | Answer::Button(_))) => {
+                Work::Tell(*talk, Some(answer))
+            }
             _ => return,
         };
         open.asks = false;
@@ -192,6 +224,8 @@ impl Queue {
         match (open.source, open.asks) {
             (Source::Rights(cookie), true) => self.work.push(Work::Finish { cookie, right: false }),
             (Source::Rights(_), false) => {}
+            (Source::Talk(talk), true) => self.work.push(Work::Tell(talk, None)),
+            (Source::Talk(talk), false) => _ = self.closed.insert(talk),
             (Source::Client(client), true) => self.refuse(&client),
             (Source::Client(client), false) => {
                 let mut clients = self.clients.iter_mut();
@@ -367,6 +401,49 @@ mod tests {
         assert_eq!(queue.work(), [replied("a", Reply::No)]);
         queue.perform(&one, question("three")).unwrap();
         assert_eq!(queue.work(), [Work::Open(2, question("three"))]);
+    }
+
+    #[test]
+    fn a_talk_asks_until_the_answer_is_right() {
+        let mut queue = Queue::default();
+        let answer = || Answer::Fields { texts: Vec::new(), chosen: vec![true] };
+        queue.say(1, question("one"));
+        queue.say(2, question("two"));
+        assert_eq!(queue.work(), [Work::Open(1, question("one"))]);
+        // The answer of another kind of dialog does not count.
+        queue.answer(1, Answer::Right);
+        assert_eq!(queue.work(), []);
+        queue.answer(1, answer());
+        assert_eq!(queue.work(), [Work::Tell(1, Some(answer()))]);
+        queue.say(1, question("wrong"));
+        assert_eq!(queue.work(), [Work::Show(question("wrong"))]);
+        // A new question can take the place of an open one or of one that waits.
+        queue.say(1, question("changed"));
+        queue.say(2, question("changed"));
+        assert_eq!(queue.work(), [Work::Show(question("changed"))]);
+        queue.answer(1, answer());
+        queue.hang_up(1);
+        let work = [Work::Tell(1, Some(answer())), Work::Close, Work::Open(2, question("changed"))];
+        assert_eq!(queue.work(), work);
+        queue.end(2);
+        assert_eq!(queue.work(), [Work::Tell(2, None)]);
+    }
+
+    #[test]
+    fn a_dialog_that_closes_during_the_check_ends_the_talk() {
+        let mut queue = Queue::default();
+        queue.say(1, question("one"));
+        queue.answer(1, Answer::Button(0));
+        queue.work();
+        queue.end(1);
+        assert_eq!(queue.work(), []);
+        queue.say(1, question("two"));
+        assert_eq!(queue.work(), [Work::Tell(1, None)]);
+        queue.say(1, question("three"));
+        assert_eq!(queue.work(), [Work::Open(2, question("three"))]);
+        queue.hang_up(1);
+        queue.hang_up(1);
+        assert_eq!(queue.work(), [Work::Close]);
     }
 
     #[test]

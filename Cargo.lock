@@ -1609,6 +1609,7 @@ dependencies = [
  "jamb-apps",
  "jamb-control",
  "jamb-look",
+ "jamb-status",
  "jamb-widgets",
  "rustix 1.1.7",
  "serde",

@@ -10,8 +10,7 @@ StartLimitBurst=5
 [Service]
 Type=dbus
 BusName=org.gnome.keyring.SystemPrompter
-# The components have a Wayland socket of their own.
-ExecStart=/usr/bin/env WAYLAND_DISPLAY=${JAMB_COMPONENTS_DISPLAY} /usr/libexec/jamb-prompt
+ExecStart=/usr/libexec/jamb-prompt
 Restart=on-failure
 RestartSec=200ms
 Slice=session.slice

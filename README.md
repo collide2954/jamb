@@ -25,7 +25,7 @@ permits forks.
 | `jamb-lock` | The lock screen, which checks the password with PAM |
 | `jamb-notifications` | The cards with notifications, and the panel of the clock with the month and the list |
 | `jamb-portal` | The backend for `xdg-desktop-portal`, which shares a screen or a window with an app through PipeWire |
-| `jamb-prompt` | The dialog for the passwords of administrators, the keyring, SSH keys and GnuPG |
+| `jamb-prompt` | The dialog for the passwords of administrators, the keyring, SSH keys, GnuPG, VPNs and encrypted drives. It also mounts the drives |
 
 `third-party/iced` has the changed crates of iced, with a patch and a reason for each change.
 
@@ -40,8 +40,8 @@ podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 
 `jamb-compositor --window` runs in a window of another desktop, and `packaging/build.sh` makes the RPM packages.
 
-The compositor, the bar, the notifications and the program that waits for password requests may use 200 MB together, with
-ten open windows. `packaging/memory.sh` measures the packages, and CI fails above the limit.
+The compositor, the bar, the notifications and the program that waits for password requests may use 200 MB together,
+with ten open windows. `packaging/memory.sh` measures the packages, and CI fails above the limit.
 
 ## Try it in a window
 
@@ -75,13 +75,29 @@ the same user has the same setting.
 
 ## Passwords
 
-A dialog opens when a program needs the rights of an administrator, or a password of the keyring, of an SSH key or of
-GnuPG. It names the program that needs the password. The rest of the screen is dark and does nothing until the dialog
-closes, and Escape cancels it. It stays open behind the lock screen.
+A dialog opens when a program needs the rights of an administrator, or a password of the keyring, of an SSH key, of
+GnuPG, of a VPN or of an encrypted drive. It names the program, the network or the drive that needs the password. The
+rest of the screen is dark and does nothing until the dialog closes, and Escape cancels it. It stays open behind the
+lock screen.
 
-The dialog replaces the one of GNOME Shell, and uses the same services: `polkit` for the rights, and
-`org.gnome.keyring.SystemPrompter` for the other passwords. While Jamb runs in a window of another desktop, that desktop
-shows its own dialogs. The keyring does not say which app wants a password, so the dialog names only the keyring.
+The dialog replaces the one of GNOME Shell, and uses the same services: `polkit` for the rights,
+`org.gnome.keyring.SystemPrompter` for the keyring, SSH keys and GnuPG, the secret agent of NetworkManager for VPNs, and
+`org.gtk.MountOperationHandler` for drives that an app opens. While Jamb runs in a window of another desktop, that
+desktop shows its own dialogs. The keyring does not say which app wants a password, so the dialog names only the
+keyring.
+
+Each kind of VPN has a program that knows its questions, such as the one in `NetworkManager-openvpn-gnome`. Jamb needs
+that package too, not only the one without `-gnome`. If a VPN connects by itself, a notification comes first, and a
+click on it opens the dialog. A new password goes to the keyring only after the VPN has connected.
+
+## Drives
+
+Jamb mounts a drive when you plug it in, and a notification says that it is ready. A click on it opens the drive. For an
+encrypted drive, the dialog asks for the password first. While the session is locked, nothing happens until you unlock
+it. A drive that was there before the session gets no dialog and no notification. Jamb mounts it if it is not encrypted
+or if the keyring has its password.
+
+Files ejects a drive. If a program still uses the drive, the dialog names the program.
 
 ## X11 apps
 
@@ -110,7 +126,8 @@ about 32 MB. X11 apps can read the keys of each other, but not those of Wayland 
 | Volume and brightness keys | Change the level by 5%, also on the lock screen |
 | Mute keys | Turn the sound or the microphone off or on, also on the lock screen |
 
-Each action in the launcher shows its keys. The file `~/.config/jamb/compositor.toml` changes the keys, the scale and the touchpad. It also has the minutes without input until each of these steps, and 0 turns a step off:
+Each action in the launcher shows its keys. The file `~/.config/jamb/compositor.toml` changes the keys, the scale and
+the touchpad. It also has the minutes without input until each of these steps, and 0 turns a step off:
 
 ```toml
 [idle]
@@ -129,4 +146,5 @@ picture = "~/Pictures/mountains.jpg"
 
 ## License
 
-Jamb has the [Apache License 2.0](LICENSE). Its icons are from [Lucide](https://lucide.dev), with [their own licenses](third-party/lucide/LICENSE).
+Jamb has the [Apache License 2.0](LICENSE). Its icons are from [Lucide](https://lucide.dev), with [their own
+licenses](third-party/lucide/LICENSE).

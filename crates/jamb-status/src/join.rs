@@ -9,7 +9,7 @@ use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, 
 
 use crate::network::{ACTIVE, PATH, PROGRAM};
 use crate::networks::{Cable, DEVICE, PROFILE, Point, Properties, Security, Tunnel, read_settings};
-use crate::{PROPERTIES, connect, reason};
+use crate::{PROPERTIES, connect, property, reason};
 
 const PERSONAL: &str = "802-11-wireless-security";
 const ACCOUNT: &str = "802-1x";
@@ -134,6 +134,29 @@ async fn activate(
     let reply = connection.call_method(Some(PROGRAM), PATH, Some(PROGRAM), method, &body).await?;
     let active: OwnedObjectPath = reply.body().deserialize()?;
     events.result(&active, device).await
+}
+
+/// Waits for the result of a tunnel that is connecting. The result is true if it works, and false if the user has ended it.
+pub async fn follow_tunnel(connection: &Connection, profile: &str) -> Result<bool, Failure> {
+    let mut events = Events::new(connection).await?;
+    let all: Vec<OwnedObjectPath> =
+        property(connection, PROGRAM, PATH, PROGRAM, "ActiveConnections").await?;
+    for active in &all {
+        // Another connection can end at any time.
+        let found = property(connection, PROGRAM, active, ACTIVE, "Connection").await;
+        if found.is_ok_and(|found: OwnedObjectPath| found.as_str() == profile) {
+            if is_up(connection, active).await {
+                return Ok(true);
+            }
+            events.result(active, None).await?;
+            return Ok(is_up(connection, active).await);
+        }
+    }
+    Ok(false)
+}
+
+async fn is_up(connection: &Connection, active: &OwnedObjectPath) -> bool {
+    property(connection, PROGRAM, active, ACTIVE, "State").await.is_ok_and(|state: u32| state == 2)
 }
 
 async fn may_save_for_all(connection: &Connection) -> zbus::Result<bool> {
@@ -294,7 +317,7 @@ fn tunnel_result(reason: u32) -> Result<(), Failure> {
         2 => return Ok(()),
         6 => "The server did not answer in time",
         7 | 8 => "The program for this kind of connection did not start",
-        9 => "It needs a password, and Jamb cannot request one yet",
+        9 => "It needs a password",
         10 => "The server refused the login",
         0 | 1 => "The connection has ended",
         _ => return Err(Failure::new(format!("NetworkManager reported the reason {reason}"))),

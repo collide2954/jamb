@@ -1,17 +1,26 @@
 //! The password dialog of Jamb.
 //!
-//! One process always runs, and receives the requests of polkit and of the keyring. It starts this program again for each
-//! dialog.
+//! One process always runs, and receives the requests of polkit, the keyring, networks and apps. It also mounts the drives
+//! that the user plugs in. It starts this program again for each dialog.
 
 mod agent;
+mod bus;
 mod check;
 mod dialog;
+mod drives;
 mod exchange;
+mod helper;
+mod keys;
+mod mounts;
+mod network;
+mod notice;
 mod polkit;
 mod program;
 mod prompter;
 mod queue;
+mod talk;
 mod view;
+mod wait;
 mod wire;
 
 use std::env;
