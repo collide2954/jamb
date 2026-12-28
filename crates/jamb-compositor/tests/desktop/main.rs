@@ -1370,6 +1370,9 @@ fn an_x11_menu_sees_the_end_of_the_work_in_its_app() {
     desktop.wait(|state| state.windows.iter().any(|window| window.focused));
     let is_outside = |(x, y): (i16, i16)| x >= 300 && y >= 200;
 
+    // A menu belongs to the window with the focus, and the X server learns of the focus later than the compositor.
+    desktop.press(&[A]);
+    assert_eq!(old.key(), A);
     desktop.pointer(100, 100);
     let menu = old.open_menu((20, 30), (100, 60), BLUE);
     assert_eq!(
