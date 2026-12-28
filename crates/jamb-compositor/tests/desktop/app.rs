@@ -135,7 +135,13 @@ impl App {
 
     /// Opens the window of the lock screen for the only output.
     pub fn open_lock(desktop: &Desktop, color: Color) -> Self {
-        Self::connect(desktop, "jamb-wayland-1/components", LOCK, color, None, (100, 100))
+        Self::open_lock_on(desktop, "HEADLESS-1", color)
+    }
+
+    /// Opens the window of the lock screen for an output, which can be gone already.
+    pub fn open_lock_on(desktop: &Desktop, output: &str, color: Color) -> Self {
+        let title = format!("{LOCK} {output}");
+        Self::connect(desktop, "jamb-wayland-1/components", &title, color, None, (100, 100))
     }
 
     fn connect(
@@ -172,9 +178,11 @@ impl App {
         let shell = inner.globals.shell.as_ref().unwrap();
         let window = shell.get_xdg_surface(&surface, &handle, Part::Window);
         let toplevel = window.get_toplevel(&handle, ());
-        toplevel.set_title(if title == LOCK { "HEADLESS-1".into() } else { title.into() });
-        let example = format!("org.example.{title}");
-        toplevel.set_app_id(if title.starts_with("jamb-") { title.into() } else { example });
+        let (name, title) =
+            title.split_once(' ').filter(|(name, _)| *name == LOCK).unwrap_or((title, title));
+        toplevel.set_title(title.into());
+        let example = format!("org.example.{name}");
+        toplevel.set_app_id(if name.starts_with("jamb-") { name.into() } else { example });
         surface.commit();
         inner.surface = Some(surface);
         inner.window = Some(window);

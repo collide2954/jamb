@@ -189,26 +189,27 @@ impl Jamb {
             return;
         };
         // The first commit comes after the name of the app, and before the first frame.
-        let name = self.bars.get(index).map_or_default(app_id);
+        let window = self.bars.remove(index);
+        let name = app_id(&window);
         if Overlay::has_name(&name) {
-            let window = self.bars.remove(index);
             self.adopt_overlay(&window, &name);
             self.commit_overlay(surface);
         } else if name == LOCK {
-            let window = self.bars.remove(index);
             self.adopt_lock_window(&window);
             self.commit_lock(surface);
         } else if name == CARD || name == LEVEL {
-            let window = self.bars.remove(index);
-            self.adopt_card(window, name == LEVEL);
+            self.adopt_card(window.clone(), name == LEVEL);
             self.commit_card(surface);
-        } else if let Some(bar) = self.bars.get(index) {
-            bar.on_commit();
-            if let Some(toplevel) =
-                bar.toplevel().filter(|toplevel| !toplevel.is_initial_configure_sent())
-            {
-                toplevel.send_configure();
-            }
+        } else {
+            window.on_commit();
+            self.bars.insert(index, window.clone());
+        }
+        // A component waits for this answer without an end, also if its window has no place: the user has closed the
+        // launcher already, or the monitor of a lock screen is gone.
+        if let Some(toplevel) =
+            window.toplevel().filter(|toplevel| !toplevel.is_initial_configure_sent())
+        {
+            toplevel.send_configure();
         }
     }
 

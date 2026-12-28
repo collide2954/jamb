@@ -1011,9 +1011,32 @@ fn a_menu_and_the_launcher_end_with_the_lock() {
 #[test]
 fn a_lock_screen_without_a_lock_has_no_window() {
     let mut desktop = Desktop::start(800, 600);
-    let fake = App::open_lock(&desktop, GREEN);
+    let mut fake = App::open_lock(&desktop, GREEN);
     assert_eq!(fake.events.last(), Some(&Event::Close));
+    // The program would wait for a size and never end.
+    fake.wait(|event| matches!(event, Event::Size(..)));
     assert_eq!(desktop.picture().area_of(GREEN), None);
+}
+
+#[test]
+fn a_lock_screen_for_a_monitor_that_is_gone_does_not_hang() {
+    let mut desktop = Desktop::start(800, 600);
+    desktop.press(&[SUPER, ESCAPE]);
+    desktop.wait(|state| state.locked);
+    desktop.wait_for_lock_screens(1);
+    // The program has one process for all monitors, and waits for the size of each window.
+    let _gone = App::open_lock_on(&desktop, "HDMI-A-1", BLUE);
+    let mut lock = App::open_lock(&desktop, GREEN);
+    lock.wait(|event| *event == Event::Focus(true));
+    assert_eq!(desktop.picture().area_of(BLUE), None);
+}
+
+#[test]
+fn a_launcher_that_comes_too_late_closes() {
+    let desktop = Desktop::start(800, 600);
+    let mut launcher = App::open_launcher(&desktop, GREEN, (200, 100));
+    assert_eq!(launcher.events.last(), Some(&Event::Close));
+    launcher.wait(|event| matches!(event, Event::Size(..)));
 }
 
 #[test]
