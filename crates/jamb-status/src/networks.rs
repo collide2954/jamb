@@ -11,7 +11,7 @@ use zbus::connection::Builder;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, message};
 
 use crate::network::{ACTIVE, PATH, PROGRAM};
-use crate::{OBJECTS, connect};
+use crate::{OBJECTS, connect, follow_again};
 
 /// The object above all others of the program.
 const ABOVE: &str = "/org/freedesktop";
@@ -133,9 +133,7 @@ pub fn watch() -> UnboundedReceiver<Networks> {
     let (sender, receiver) = unbounded();
     let searcher = sender.clone();
     thread::spawn(move || {
-        // Without NetworkManager there is nothing to show.
-        let _ = zbus::block_on(follow(&sender));
-        let _ = sender.unbounded_send(Networks::default());
+        follow_again(&sender, || zbus::block_on(follow(&sender)));
     });
     thread::spawn(move || {
         while !searcher.is_closed() {

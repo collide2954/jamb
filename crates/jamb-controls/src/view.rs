@@ -18,7 +18,7 @@ use jamb_widgets::{
 use crate::Message;
 use crate::network::Field;
 use crate::question::Question;
-use crate::row::{Row, Shape, Target, height, scrolls};
+use crate::row::{Row, Shape, Target, height};
 
 /// The name of the scrolling area.
 pub const ROWS: &str = "rows";
@@ -26,8 +26,8 @@ pub const ROWS: &str = "rows";
 /// The name of the password field for the focus.
 pub const FIELD: &str = "password";
 
-/// The width of the content of a row in a long list.
-const CONTENT_WIDTH: f32 = PANEL_WIDTH - 6.0 * SPACE_INSIDE;
+/// The width of the content of a row.
+const CONTENT_WIDTH: f32 = PANEL_WIDTH - 4.0 * SPACE_INSIDE;
 
 /// The size of a number that the user compares or types, and the height of its line.
 const CODE_SIZE: f32 = 24.0;
@@ -49,7 +49,8 @@ pub fn rows_height(rows: &[Row]) -> f32 {
 }
 
 pub fn question_height(question: &Question, windows: usize) -> f32 {
-    let text = measure_height(&question.text(windows), TEXT_WIDTH).ceil();
+    let text = question.text(windows);
+    let text = if text.is_empty() { 0.0 } else { measure_height(&text, TEXT_WIDTH).ceil() };
     let code = if question.code().is_some() { CODE_HEIGHT } else { 0.0 };
     SPACE_INSIDE + ROW_HEIGHT + text + code + SPACE_GROUPS + ROW_HEIGHT + SPACE
 }
@@ -84,14 +85,14 @@ pub fn rows<'a>(
             _ => view(row, is_selected, colors),
         }
     });
-    // The mark for the place in a long list needs room at the right.
-    let room = if scrolls(rows) { 2.0 * SPACE_INSIDE } else { 0.0 };
-    let content = Column::with_children(content).width(Fill).padding(Padding::ZERO.right(room));
+    // The mark for the place in a long list is between the rows and the edge of the panel.
+    let room = Padding::ZERO.right(SPACE_INSIDE);
+    let content = Column::with_children(content).width(Fill).padding(room);
     let list = scroll(content.into(), colors)
         .id(ROWS)
         .height(height(rows))
         .on_scroll(|view| Message::Scroll(view.absolute_offset().y));
-    container(list).padding(SPACE_INSIDE).width(Fill).into()
+    container(list).padding(Padding::from(SPACE_INSIDE).right(0.0)).width(Fill).into()
 }
 
 /// The colors of a row.
@@ -111,6 +112,7 @@ fn view(row: &Row, selected: bool, colors: Colors) -> Element<'_, Message> {
     };
     let paint = Paint { text: text_color, dim, selected, colors };
     match (&row.shape, row.target) {
+        (Shape::Skeleton(shape), _) => shape.view(colors),
         (Shape::Line, _) => container(line(colors)).padding([SPACE_INSIDE, 0.0]).into(),
         (Shape::Heading(name), _) => plain(text(*name).font(BOLD).into()),
         (Shape::Nothing(words), _) => {
@@ -133,26 +135,24 @@ fn view(row: &Row, selected: bool, colors: Colors) -> Element<'_, Message> {
             let content = row![name, space().width(Fill), paint.small(detail), check];
             pressed(content.spacing(SPACE).align_y(Center).into(), target, paint)
         }
-        (Shape::Switch { name, keys, on }, target) => {
+        (Shape::Switch { name, detail, on }, target) => {
             let content =
-                row![text(*name), space().width(Fill), paint.small(keys), switch(*on, paint)];
+                row![text(*name), space().width(Fill), paint.small(detail), switch(*on, paint)];
             pressed(content.spacing(SPACE).align_y(Center).into(), target, paint)
         }
         (Shape::Action { name, keys }, target) => {
             let content = row![text(*name), space().width(Fill), paint.small(keys)];
             pressed(content.spacing(SPACE).align_y(Center).into(), target, paint)
         }
-        (Shape::Place { icon: shape, name, detail, chosen, locked }, target) => {
-            let mark = if *chosen {
-                Some(icon(Icon::Check))
-            } else {
-                locked.then(|| icon(Icon::Lock).color(jamb_widgets::paint(paint.dim)))
-            };
+        (Shape::Place { icon: shape, name, detail, chosen }, target) => {
+            let mark = chosen.then(|| icon(Icon::Check));
             let room = CONTENT_WIDTH - measure(detail, SMALL_TEXT_SIZE) - 2.0 * ICON_SIZE;
             let name = text(cut(name, room - 3.0 * SPACE, |text| measure(text, TEXT_SIZE)));
-            let name = name.wrapping(Wrapping::None);
+            // A row without a target only keeps its place.
+            let color = if target.is_some() { paint.text } else { paint.dim };
+            let name = name.wrapping(Wrapping::None).color(jamb_widgets::paint(color));
             let content = row![
-                jamb_widgets::network(*shape, paint.text),
+                jamb_widgets::network(*shape, color),
                 name,
                 space().width(Fill),
                 paint.small(detail),
@@ -164,11 +164,6 @@ fn view(row: &Row, selected: bool, colors: Colors) -> Element<'_, Message> {
                 Some(target) => row.on_right_press(Message::Remove(target)).into(),
                 None => row.into(),
             }
-        }
-        (Shape::Problem(words), _) => {
-            let start = ICON_SIZE + SPACE + SPACE_INSIDE;
-            let words = container(text(words).wrapping(Wrapping::None)).center_y(ROW_HEIGHT);
-            words.padding(Padding::ZERO.left(start)).into()
         }
         (Shape::Level { .. }, None) | (Shape::Field, _) => space().height(ROW_HEIGHT).into(),
     }
@@ -215,12 +210,26 @@ fn pressed(
     target: Option<Target>,
     paint: Paint,
 ) -> Element<'_, Message> {
+    let padding = Padding::from([0.0, SPACE_INSIDE]);
+    match target {
+        Some(target) => row_button(content, Message::Click(target), padding, paint),
+        None => container(content).padding(padding).width(Fill).center_y(ROW_HEIGHT).into(),
+    }
+}
+
+/// A row in which a click at any point has the same result, unless it hits a control.
+fn row_button(
+    content: Element<'_, Message>,
+    message: Message,
+    padding: Padding,
+    paint: Paint,
+) -> Element<'_, Message> {
     let Paint { text: color, selected, colors, .. } = paint;
     button(container(content).center_y(Fill))
-        .padding([0.0, SPACE_INSIDE])
+        .padding(padding)
         .width(Fill)
         .height(ROW_HEIGHT)
-        .on_press_maybe(target.map(Message::Click))
+        .on_press(message)
         .style(move |_, status| {
             let style =
                 if selected { fill(colors.accent_fill) } else { flat(colors, false, status) };
@@ -230,7 +239,8 @@ fn pressed(
         .into()
 }
 
-/// A level with its line. A click on the icon of a volume turns the sound off or on.
+/// A level with its line. A click on the icon of a volume turns the sound off or on, and a click beside both selects the row for
+/// the keys.
 fn level_row(
     name: Option<&str>,
     level: Level,
@@ -270,17 +280,8 @@ fn level_row(
     let number = number.width(widest).align_x(iced::Alignment::End);
     // The icon has some space of its own.
     let content = row![shape, name, handle, number].spacing(SPACE).align_y(Center);
-    let background = selected.then(|| jamb_widgets::paint(colors.accent_fill).into());
-    container(content)
-        .padding(Padding::ZERO.right(SPACE_INSIDE))
-        .width(Fill)
-        .height(ROW_HEIGHT)
-        .style(move |_| container::Style {
-            background,
-            border: Border::default().rounded(RADIUS),
-            ..container::Style::default()
-        })
-        .into()
+    let padding = Padding::ZERO.right(SPACE_INSIDE);
+    row_button(content.into(), Message::Select(target), padding, paint)
 }
 
 fn switch<'a>(on: bool, paint: Paint) -> Element<'a, Message> {
@@ -312,7 +313,8 @@ pub fn question(question: &Question, windows: usize, colors: Colors) -> Element<
     let heading = cut(&heading, TEXT_WIDTH, measure_bold);
     let heading = text(heading).font(BOLD).wrapping(Wrapping::None);
     let heading = container(heading).center_y(ROW_HEIGHT);
-    let words = text(question.text(windows)).wrapping(WRAPPING).width(TEXT_WIDTH);
+    let words = question.text(windows);
+    let words = (!words.is_empty()).then(|| text(words).wrapping(WRAPPING).width(TEXT_WIDTH));
     let code = question
         .code()
         .map(|code| container(text(code).size(CODE_SIZE)).center_x(Fill).align_bottom(CODE_HEIGHT));
@@ -332,4 +334,54 @@ pub fn question(question: &Question, windows: usize, colors: Colors) -> Element<
     let gap = space().height(SPACE_GROUPS);
     let padding = Padding::from([0.0, SPACE]).top(SPACE_INSIDE).bottom(SPACE);
     container(column![heading, words, code, gap, buttons]).padding(padding).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::{Point, Size};
+    use jamb_control::{Device, Scheme};
+    use jamb_widgets::testing::click;
+
+    use super::*;
+
+    const LEFT: f32 = SPACE_INSIDE + 1.0;
+    const RIGHT: f32 = PANEL_WIDTH - SPACE_INSIDE - 1.0;
+
+    /// Clicks at a position in the first row, and returns the message.
+    fn click_on(shape: Shape, target: Target, x: f32, y: f32) -> String {
+        let list = [shape.with(target)];
+        let view = rows(&list, None, None, jamb_look::colors(Scheme::Light));
+        let size = Size::new(PANEL_WIDTH, rows_height(&list));
+        format!("{:?}", click(view, size, Point::new(x, SPACE_INSIDE + y)))
+    }
+
+    #[test]
+    fn a_click_anywhere_in_a_row_runs_it() {
+        let name = || "A".to_owned();
+        let shapes = [
+            Shape::Choice { name: name(), detail: "", chosen: false },
+            Shape::Switch { name: "A", detail: String::new(), on: true },
+            Shape::Action { name: "A", keys: String::new() },
+            Shape::Place { icon: Icon::Wifi, name: name(), detail: String::new(), chosen: true },
+        ];
+        for shape in shapes {
+            for (x, y) in [(LEFT, 1.0), (PANEL_WIDTH / 2.0, 12.0), (RIGHT, 23.0)] {
+                let found = click_on(shape.clone(), Target::Lock, x, y);
+                assert_eq!(found, "[Click(Lock)]", "{shape:?} {x} {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_beside_the_line_of_a_level_selects_the_row() {
+        let level = Level { of: Device::Sound, percent: 45, muted: false };
+        let shape = || Shape::Level { name: Some("A".into()), level };
+        let volume = Target::Volume(1);
+        for x in [60.0, RIGHT] {
+            assert_eq!(click_on(shape(), volume, x, 12.0), "[Select(Volume(1))]", "{x}");
+        }
+        assert_eq!(click_on(shape(), volume, LEFT, 12.0), "[Click(Volume(1))]");
+        assert!(click_on(shape(), volume, 220.0, 12.0).starts_with("[Level(Volume(1), "));
+        assert_eq!(click_on(shape(), Target::Brightness, LEFT, 12.0), "[Select(Brightness)]");
+    }
 }

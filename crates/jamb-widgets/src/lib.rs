@@ -5,14 +5,18 @@ pub mod form;
 pub mod level;
 pub mod outputs;
 mod progress;
+mod skeleton;
 pub mod slider;
 pub mod status;
+#[cfg(feature = "testing")]
+pub mod testing;
 
 use std::sync::Mutex;
 use std::{process, thread};
 
 pub use lucide_icons::Icon;
 pub use progress::{LINE_HEIGHT, progress};
+pub use skeleton::{Skeleton, shape};
 
 use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{self, LineHeight, Paragraph as _, Shaping};
@@ -135,12 +139,14 @@ pub fn filled(selected: bool, colors: Colors, status: button::Status) -> button:
     }
 }
 
-/// A list with more rows than its height, and a thin mark at the right.
+/// A list with more rows than its height. The thin mark at the right is above the edge of the list, so that the rows have the
+/// same width without it.
 pub fn scroll<'a, Message: 'a>(
     content: Element<'a, Message>,
     colors: Colors,
 ) -> Scrollable<'a, Message> {
-    let bar = Scrollbar::new().width(SPACE_INSIDE).scroller_width(SPACE_INSIDE).margin(0);
+    let width = SPACE_INSIDE / 2.0;
+    let bar = Scrollbar::new().width(width).scroller_width(width).margin(width / 2.0);
     let direction = scrollable::Direction::Vertical(bar);
     Scrollable::with_direction(content, direction).style(move |theme, status| {
         let rail = scrollable::Rail {
@@ -179,6 +185,18 @@ pub fn measure(content: &str, size: f32) -> f32 {
     paragraph(content, size, Font::with_name(FONT), None).min_width()
 }
 
+/// Returns a width that also fits any other digits in this text. A new number then moves nothing beside it.
+pub fn steady(content: &str) -> f32 {
+    let digits = ('0'..='9').map(|digit| (digit, measure(&digit.to_string(), TEXT_SIZE)));
+    let widest = digits.max_by(|(_, one), (_, other)| one.total_cmp(other));
+    let widest = widest.map_or('0', |(digit, _)| digit);
+    measure(
+        &content.replace(|letter: char| letter.is_ascii_digit(), &widest.to_string()),
+        TEXT_SIZE,
+    )
+    .ceil()
+}
+
 /// Returns the width of a line of bold text.
 pub fn measure_bold(content: &str) -> f32 {
     paragraph(content, TEXT_SIZE, BOLD, None).min_width()
@@ -187,6 +205,13 @@ pub fn measure_bold(content: &str) -> f32 {
 /// Returns the height of a text that wraps at a width.
 pub fn measure_height(content: &str, width: f32) -> f32 {
     paragraph(content, TEXT_SIZE, Font::with_name(FONT), Some(width)).min_height()
+}
+
+/// Keeps the entries of a list at their places while the user looks at it, so that a click does not hit another one. A new
+/// entry comes after all others.
+pub fn keep_places<T>(old: &[T], new: &mut [T], is_same: impl Fn(&T, &T) -> bool) {
+    let place = |entry: &T| old.iter().position(|other| is_same(other, entry));
+    new.sort_by_cached_key(|entry| place(entry).unwrap_or(usize::MAX));
 }
 
 /// Cuts a string at its end until it fits into a width.
@@ -216,5 +241,30 @@ mod tests {
         assert_eq!(cut("a b", 25.0, measure), "a…");
         assert_eq!(cut("abc", 5.0, measure), "");
         assert_eq!(cut("", 5.0, measure), "");
+    }
+
+    #[test]
+    fn the_entries_keep_their_places() {
+        for (old, new, expected) in [
+            ("", "abc", "abc"),
+            ("abc", "cab", "abc"),
+            ("abc", "cb", "bc"),
+            ("abc", "xcayb", "abcxy"),
+        ] {
+            let mut list: Vec<char> = new.chars().collect();
+            keep_places(&old.chars().collect::<Vec<char>>(), &mut list, char::eq);
+            assert_eq!(list.into_iter().collect::<String>(), expected, "{old} {new}");
+        }
+    }
+
+    #[test]
+    fn each_time_of_a_day_has_the_same_width() {
+        let width = |hour, minute| steady(&format!("Sun, Dec 27 {hour:02}:{minute:02}"));
+        let expected = width(0, 0);
+        for (hour, minute) in (0..24).flat_map(|hour| (0..60).map(move |minute| (hour, minute))) {
+            assert!((width(hour, minute) - expected).abs() < 0.01, "{hour}:{minute}");
+            let text = format!("Sun, Dec 27 {hour:02}:{minute:02}");
+            assert!(measure(&text, TEXT_SIZE) <= expected, "{text}");
+        }
     }
 }

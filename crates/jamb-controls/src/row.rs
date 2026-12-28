@@ -1,11 +1,11 @@
 //! The rows of a panel, without their look.
 
-use std::iter;
+use std::collections::HashSet;
 
 use jamb_control::Level;
 use jamb_look::{ROW_HEIGHT, SPACE_INSIDE};
 use jamb_status::power::Mode;
-use jamb_widgets::{Icon, LINE};
+use jamb_widgets::{Icon, LINE, Skeleton};
 
 /// The highest visible part of the rows.
 const LONGEST: f32 = 480.0;
@@ -24,8 +24,6 @@ pub enum Target {
     Lock,
     Suspend,
     End(End),
-    /// The login page of a network.
-    Page,
     /// The switch for the Wi-Fi radio.
     Wifi,
     /// A Wi-Fi network by its number.
@@ -57,6 +55,8 @@ pub struct Row {
 
 #[derive(Clone, Debug)]
 pub enum Shape {
+    /// Gray shapes until the service answers.
+    Skeleton(Skeleton),
     /// A line between two groups.
     Line,
     Heading(&'static str),
@@ -79,7 +79,8 @@ pub enum Shape {
     },
     Switch {
         name: &'static str,
-        keys: String,
+        /// The keys for it, or an exception.
+        detail: String,
         on: bool,
     },
     Action {
@@ -92,13 +93,9 @@ pub enum Shape {
         name: String,
         detail: String,
         chosen: bool,
-        /// It needs a password that is not saved.
-        locked: bool,
     },
     /// The field for a password.
     Field,
-    /// The reason why a password did not work, below the field.
-    Problem(String),
 }
 
 impl Shape {
@@ -144,11 +141,6 @@ pub fn height(rows: &[Row]) -> f32 {
     top(rows, rows.len()).clamp(ROW_HEIGHT, LONGEST)
 }
 
-/// Whether the list has more rows than the panel can show.
-pub fn scrolls(rows: &[Row]) -> bool {
-    top(rows, rows.len()) > LONGEST
-}
-
 /// Returns the offset at which a row is completely visible, as near as possible to the present one.
 pub fn reveal(rows: &[Row], target: Target, offset: f32) -> f32 {
     let Some(index) = rows.iter().position(|row| row.target == Some(target)) else {
@@ -160,31 +152,29 @@ pub fn reveal(rows: &[Row], target: Target, offset: f32) -> f32 {
     offset.max(self::top(rows, index + 1) - height(rows)).min(top)
 }
 
-/// Returns the offset at which the password field, its network and the reason below it are visible.
+/// Returns the offset at which the password field and its network are visible.
 pub fn reveal_field(rows: &[Row], offset: f32) -> f32 {
     let Some(index) = rows.iter().position(|row| matches!(row.shape, Shape::Field)) else {
         return offset;
     };
-    let is_problem = rows.get(index + 1).is_some_and(|row| matches!(row.shape, Shape::Problem(_)));
-    let end = top(rows, index + 1 + usize::from(is_problem));
-    offset.max(end - height(rows)).min(top(rows, index.saturating_sub(1)))
+    offset.max(top(rows, index + 1) - height(rows)).min(top(rows, index.saturating_sub(1)))
 }
 
-/// Keeps the entries of a list at their places while the panel is open, so that a click does not hit another one. A new entry
-/// goes below the one that it would follow in a new list.
-pub fn keep_places<T>(old: &[T], new: Vec<T>, id: impl Fn(&T) -> u64) -> Vec<T> {
-    let place = |list: &[T], wanted| list.iter().position(|entry| id(entry) == wanted);
-    let ids: Vec<u64> = new.iter().map(&id).collect();
-    let above = iter::once(None).chain(ids.into_iter().map(Some));
-    let (mut kept, new): (Vec<_>, Vec<_>) =
-        above.zip(new).partition(|(_, entry)| place(old, id(entry)).is_some());
-    kept.sort_by_key(|(_, entry)| place(old, id(entry)));
-    let mut list: Vec<T> = kept.into_iter().map(|(_, entry)| entry).collect();
-    for (above, entry) in new {
-        let index = above.and_then(|id| place(&list, id)).map_or(0, |index| index + 1);
-        list.insert(index, entry);
-    }
-    list
+/// Keeps the entries of a list at their places while the panel is open. An entry that the service no longer has stays too, if
+/// `leave` returns its last state. The second result has the numbers of these entries.
+pub fn keep_places<T>(
+    old: &[T],
+    mut new: Vec<T>,
+    id: impl Fn(&T) -> u64,
+    leave: impl Fn(&T) -> Option<T>,
+) -> (Vec<T>, HashSet<u64>) {
+    let present: HashSet<u64> = new.iter().map(&id).collect();
+    let gone: Vec<T> =
+        old.iter().filter(|entry| !present.contains(&id(entry))).filter_map(leave).collect();
+    let numbers = gone.iter().map(&id).collect();
+    new.extend(gone);
+    jamb_widgets::keep_places(old, &mut new, |one, other| id(one) == id(other));
+    (new, numbers)
 }
 
 /// Returns the target of the next row that has one. The selection stops at both ends.
@@ -205,17 +195,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_entries_keep_their_places() {
-        for (old, new, expected) in [
-            ("", "abc", "abc"),
-            ("abc", "cab", "abc"),
-            ("abc", "cb", "bc"),
-            ("abc", "xcab", "xabc"),
-            ("abc", "caxyb", "axybc"),
+    fn an_entry_that_is_gone_keeps_its_place() {
+        let id = |letter: &char| u64::from(*letter);
+        let leave = |letter: &char| letter.is_lowercase().then_some(*letter);
+        for (old, new, expected, gone) in [
+            ("", "abc", "abc", ""),
+            ("abc", "cab", "abc", ""),
+            ("abc", "cxa", "abcx", "b"),
+            ("aBc", "cxa", "acx", ""),
+            ("abc", "", "abc", "abc"),
         ] {
             let list = |names: &str| names.chars().collect::<Vec<char>>();
-            let kept = keep_places(&list(old), list(new), |name| u64::from(*name));
-            assert_eq!(kept, list(expected), "{old} {new}");
+            let (kept, numbers) = keep_places(&list(old), list(new), id, leave);
+            let gone: HashSet<u64> = gone.chars().map(u64::from).collect();
+            assert_eq!((kept, numbers), (list(expected), gone), "{old} {new}");
         }
     }
 

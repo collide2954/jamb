@@ -8,14 +8,22 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Clicks on a view without a window, for the tests of the components.
+testing = ["dep:iced_runtime"]
+
 [dependencies]
 iced.workspace = true
+iced_runtime = { workspace = true, optional = true }
 jamb-control.workspace = true
 jamb-look.workspace = true
 jamb-status.workspace = true
 jiff.workspace = true
 lucide-icons.workspace = true
 rustix.workspace = true
+
+[dev-dependencies]
+jamb-widgets = { path = ".", features = ["testing"] }
 
 [lints]
 workspace = true

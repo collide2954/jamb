@@ -1,8 +1,8 @@
 //! The window in which the user chooses a screen or a window for an app.
 
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, button, column, container, row, space, text};
-use iced::{Alignment, Border, Element, Fill, Size};
+use iced::widget::{Column, button, column, container, row, text};
+use iced::{Alignment, Border, Element, Fill, Padding, Size};
 use jamb_apps::{App, name_of};
 use jamb_control::State;
 use jamb_look::{
@@ -10,7 +10,9 @@ use jamb_look::{
     TEXT_SIZE,
 };
 use jamb_widgets::form::{check, main_button};
-use jamb_widgets::{BOLD, Icon, LINE, cut, fill, filled, flat, icon, line, measure, paint, scroll};
+use jamb_widgets::{
+    BOLD, Icon, LINE, cut, fill, filled, flat, icon, keep_places, line, measure, paint, scroll,
+};
 
 use crate::source::{self, Kinds, Source};
 
@@ -76,21 +78,18 @@ impl Dialog {
 
     /// Reads the sources again, and keeps the chosen one if it still exists.
     pub fn follow(&mut self, state: &State, apps: &[App]) {
-        self.rows =
+        let mut rows: Vec<Row> =
             source::all(state, self.kinds).into_iter().map(|it| describe(it, apps)).collect();
+        keep_places(&self.rows, &mut rows, |one, other| is_same(&one.source, &other.source));
+        self.rows = rows;
         let chosen = self.position();
         self.chosen = chosen.and_then(|index| Some(self.rows.get(index)?.source.clone()));
         self.offset = self.offset.min(length(self.rows.len()) - self.list_height()).max(0.0);
     }
 
     fn position(&self) -> Option<usize> {
-        let same = |source: &Source| match (source, self.chosen.as_ref()?) {
-            (Source::Window(window), Source::Window(chosen)) => {
-                Some(window.handle == chosen.handle)
-            }
-            (source, chosen) => Some(source == chosen),
-        };
-        self.rows.iter().position(|row| same(&row.source) == Some(true))
+        let chosen = self.chosen.as_ref()?;
+        self.rows.iter().position(|row| is_same(&row.source, chosen))
     }
 
     pub const fn chosen(&self) -> Option<&Source> {
@@ -132,26 +131,24 @@ impl Dialog {
             let nothing = text("No windows").color(paint(colors.dim_text));
             container(nothing).padding([0.0, SPACE_INSIDE]).center_y(ROW_HEIGHT).into()
         } else {
-            scroll(Column::with_children(rows).width(Fill).into(), colors)
+            let rows = Column::with_children(rows).width(Fill);
+            scroll(rows.padding(Padding::ZERO.right(SPACE_INSIDE)).into(), colors)
                 .id(LIST)
                 .height(self.list_height())
                 .on_scroll(|view| Action::Scroll(view.absolute_offset().y))
                 .into()
         };
-        let list = container(list).padding(SPACE_INSIDE).width(Fill);
+        // The mark for the place in a long list is between the rows and the edge of the window.
+        let list = container(list).padding(Padding::from(SPACE_INSIDE).right(0.0)).width(Fill);
         column![heading, line(colors), list, line(colors), self.foot(colors)].into()
     }
 
     fn foot(&self, colors: Colors) -> Element<'_, Action> {
         let remember = self.remember.map(|remember| {
-            let keys = text("Space").size(SMALL_TEXT_SIZE).color(paint(colors.dim_text));
-            row![
-                check("Remember this choice", remember, Some(Action::Remember), false, colors),
-                keys
-            ]
-            .spacing(SPACE)
-            .align_y(Alignment::Center)
+            let action = Some(Action::Remember);
+            check("Remember this choice", "Space", remember, action, false, colors)
         });
+        let remember = container(remember).width(Fill).height(ROW_HEIGHT);
         let named = |name| {
             let label = container(text(name)).center_y(Fill);
             button(label).padding([0.0, SPACE_GROUPS]).height(ROW_HEIGHT)
@@ -162,8 +159,16 @@ impl Dialog {
         let share = named("Share")
             .on_press_maybe(self.chosen.is_some().then_some(Action::Share))
             .style(move |_, status| main_button(colors.accent_fill, colors, status));
-        let foot = row![remember, space().width(Fill), cancel, share].spacing(SPACE);
+        let foot = row![remember, cancel, share].spacing(SPACE);
         container(foot.align_y(Alignment::Center)).padding(SPACE).into()
+    }
+}
+
+/// The title of a window can change.
+fn is_same(one: &Source, other: &Source) -> bool {
+    match (one, other) {
+        (Source::Window(one), Source::Window(other)) => one.handle == other.handle,
+        (one, other) => one == other,
     }
 }
 
@@ -292,7 +297,8 @@ mod tests {
         other.windows[1].title = "Another title".into();
         other.recent = vec![2, 3, 1];
         dialog.follow(&other, &apps());
-        assert_eq!(dialog.position(), Some(1));
+        // The last use has changed, but no row moves.
+        assert_eq!(dialog.position(), Some(2));
         let Some(Source::Window(window)) = dialog.chosen() else { panic!() };
         assert_eq!((window.handle.as_str(), window.title.as_str()), ("handle-2", "Another title"));
         dialog.follow(&state(1), &apps());

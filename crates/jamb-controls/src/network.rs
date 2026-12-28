@@ -1,6 +1,7 @@
 //! The rows of the panel for the network, and its password field.
 
-use std::{fmt, iter, thread};
+use std::collections::HashSet;
+use std::{fmt, iter, mem, thread};
 
 use iced::Task;
 use iced::widget::operation::{self, AbsoluteOffset};
@@ -8,10 +9,13 @@ use jamb_control::Command;
 use jamb_status::join::{self, Failure};
 use jamb_status::networks::{Cable, Link, Networks, Point, Security, Tunnel, Wifi};
 use jamb_status::reason;
-use jamb_widgets::{Icon, status};
+use jamb_widgets::{Icon, Skeleton, status};
 
 use crate::row::{self, Row, Shape, Target};
 use crate::{Controls, Message, view};
+
+/// The number of networks that the panel expects from a search.
+const EXPECTED: usize = 3;
 
 /// The field for the password of a network, below its row.
 #[derive(Clone, Default)]
@@ -109,15 +113,49 @@ pub struct Outcome {
     pub failure: Option<Failure>,
 }
 
-pub fn rows(networks: Option<&Networks>, field: Option<&Field>) -> Vec<Row> {
-    let Some(networks) = networks else {
-        return vec![Shape::Nothing("Waiting for the network").alone()];
+/// The state of the search for networks.
+#[derive(Debug, Default)]
+pub struct Search {
+    /// The networks that were here since the panel opened, but are not in range now.
+    pub gone: HashSet<u64>,
+    /// The search has found no network at all.
+    pub is_over: bool,
+}
+
+/// Keeps the networks at the places that they already have in the panel.
+pub fn keep_places(old: Option<&Networks>, new: &mut Networks) -> HashSet<u64> {
+    let old = old.and_then(|networks| networks.wifi.as_ref());
+    let (Some(old), Some(wifi)) = (old, &mut new.wifi) else {
+        return HashSet::new();
     };
+    let is_on = wifi.is_on && !wifi.is_blocked;
+    let leave = |point: &Point| is_on.then(|| Point { link: Link::Off, ..point.clone() });
+    let points = mem::take(&mut wifi.points);
+    let (points, gone) = row::keep_places(&old.points, points, |point| point.id, leave);
+    wifi.points = points;
+    gone
+}
+
+/// Returns true while a search is the only reason for an empty list.
+pub fn is_empty(networks: &Networks) -> bool {
+    let wifi = networks.wifi.as_ref();
+    wifi.is_some_and(|wifi| wifi.is_on && !wifi.is_blocked && wifi.points.is_empty())
+}
+
+/// Returns the connection that needs a login in the browser.
+fn login(networks: &Networks) -> Option<Target> {
+    networks.page.as_ref()?;
+    let is_on = |link: &Link| matches!(link, Link::On(_));
+    let cable = networks.cables.iter().find(|cable| is_on(&cable.link));
+    let mut points = networks.wifi.iter().flat_map(|wifi| &wifi.points);
+    cable
+        .map(|cable| Target::Cable(cable.id))
+        .or_else(|| points.find(|it| is_on(&it.link)).map(|point| Target::Point(point.id)))
+}
+
+pub fn rows(networks: &Networks, field: Option<&Field>, search: &Search) -> Vec<Row> {
+    let login = login(networks);
     let mut groups: Vec<Vec<Row>> = Vec::new();
-    if networks.page.is_some() {
-        let name = "Open the login page of the network";
-        groups.push(vec![Shape::Action { name, keys: String::new() }.with(Target::Page)]);
-    }
     let is_alone = networks.cables.len() == 1;
     groups.push(
         networks
@@ -126,49 +164,75 @@ pub fn rows(networks: Option<&Networks>, field: Option<&Field>) -> Vec<Row> {
             .map(|cable| {
                 let name =
                     if is_alone { "Cable".into() } else { format!("Cable at {}", cable.name) };
-                place(Icon::EthernetPort, name, &cable.link, false).with(Target::Cable(cable.id))
+                place(Icon::EthernetPort, name, &cable.link, "", Target::Cable(cable.id), login)
             })
             .collect(),
     );
     if !networks.tunnels.is_empty() {
         let tunnels = networks.tunnels.iter().map(|tunnel| {
-            place(Icon::Shield, tunnel.name.clone(), &tunnel.link, false)
-                .with(Target::Tunnel(tunnel.id))
+            let target = Target::Tunnel(tunnel.id);
+            place(Icon::Shield, tunnel.name.clone(), &tunnel.link, "", target, login)
         });
         groups.push(iter::once(Shape::Heading("VPN").alone()).chain(tunnels).collect());
     }
-    groups.extend(networks.wifi.as_ref().map(|wifi| wifi_rows(wifi, field)));
+    groups.extend(networks.wifi.as_ref().map(|wifi| wifi_rows(wifi, field, search, login)));
     let rows = Row::groups(groups);
     if rows.is_empty() { vec![Shape::Nothing("No network device").alone()] } else { rows }
 }
 
-fn wifi_rows(wifi: &Wifi, field: Option<&Field>) -> Vec<Row> {
+fn wifi_rows(
+    wifi: &Wifi,
+    field: Option<&Field>,
+    search: &Search,
+    login: Option<Target>,
+) -> Vec<Row> {
     let is_on = wifi.is_on && !wifi.is_blocked;
-    let switch = Shape::Switch { name: "Wi-Fi", keys: String::new(), on: is_on };
+    let detail = if wifi.is_blocked { "hardware switch is off" } else { "" };
+    let switch = Shape::Switch { name: "Wi-Fi", detail: detail.into(), on: is_on };
     let mut rows = vec![switch.with(Target::Wifi)];
-    if wifi.is_blocked {
-        rows.push(Shape::Nothing("A switch of the computer has turned it off").alone());
-    } else if is_on && wifi.points.is_empty() {
-        rows.push(Shape::Nothing("Searching for networks").alone());
-    } else if is_on {
-        for point in &wifi.points {
-            let is_new = point.profile.is_none() && point.link == Link::Off;
-            let needs_password = !matches!(point.security, Security::Open | Security::Encrypted);
-            let icon = status::strength(point.strength);
-            let place = place(icon, point.name.clone(), &point.link, is_new && needs_password);
-            rows.push(place.with(Target::Point(point.id)));
-            if let Some(field) = field.filter(|field| field.id == point.id && !field.waits) {
-                rows.push(Shape::Field.alone());
-                rows.extend(field.problem.clone().map(|problem| Shape::Problem(problem).alone()));
-            }
-        }
+    if !is_on {
+        return rows;
+    }
+    if wifi.points.is_empty() && search.is_over {
+        rows.push(Shape::Nothing("No networks").alone());
+    } else if wifi.points.is_empty() {
+        rows.extend(vec![Shape::Skeleton(Skeleton::Place).alone(); EXPECTED]);
+    }
+    for point in &wifi.points {
+        let is_gone = search.gone.contains(&point.id);
+        let field = field.filter(|field| field.id == point.id && !field.waits);
+        let exception = match point.security {
+            _ if is_gone => "out of range",
+            _ if let Some(problem) = field.and_then(|field| field.problem.as_deref()) => problem,
+            Security::Open => "open",
+            Security::Old => "not supported",
+            _ => "",
+        };
+        let icon = status::strength(point.strength);
+        let target = Target::Point(point.id);
+        let place = place(icon, point.name.clone(), &point.link, exception, target, login);
+        rows.push(if is_gone { place.shape.alone() } else { place });
+        rows.extend(field.map(|_| Shape::Field.alone()));
     }
     rows
 }
 
-fn place(icon: Icon, name: String, link: &Link, locked: bool) -> Shape {
-    let detail = if matches!(link, Link::Starts(_)) { "connecting" } else { "" };
-    Shape::Place { icon, name, detail: detail.into(), chosen: matches!(link, Link::On(_)), locked }
+/// Returns the row of a connection. Its detail is only for an exception.
+fn place(
+    icon: Icon,
+    name: String,
+    link: &Link,
+    exception: &str,
+    target: Target,
+    login: Option<Target>,
+) -> Row {
+    let detail = match link {
+        Link::Starts(_) => "connecting",
+        Link::On(_) if login == Some(target) => "login needed",
+        _ => exception,
+    };
+    Shape::Place { icon, name, detail: detail.into(), chosen: matches!(link, Link::On(_)) }
+        .with(target)
 }
 
 /// Returns the change after a click on a row.
@@ -177,8 +241,10 @@ pub fn step(networks: &Networks, target: Target) -> Step {
         Link::Off => Step::Run(change),
         link => Step::Run(Change::End(link.clone())),
     };
+    if let Some(page) = networks.page.as_ref().filter(|_| login(networks) == Some(target)) {
+        return Step::Browse(page.clone());
+    }
     match target {
-        Target::Page => networks.page.clone().map_or(Step::Nothing, Step::Browse),
         Target::Wifi => match &networks.wifi {
             // Only the switch of the computer can turn it on.
             Some(wifi) if !wifi.is_blocked => Step::Run(Change::Switch(!wifi.is_on)),
@@ -206,12 +272,12 @@ pub fn step(networks: &Networks, target: Target) -> Step {
                 Security::Open | Security::Encrypted => join,
                 Security::Password | Security::NewPassword => Step::Ask(id),
                 Security::Account => Step::Run(Change::Account(Box::new(point.clone()))),
-                Security::Certificate => Step::Refuse(
-                    "This network needs a certificate of yours. The installer of your institution adds it.",
-                ),
-                Security::Old => Step::Refuse(
-                    "This network uses WEP, which is not safe. Fedora does not support it.",
-                ),
+                Security::Certificate => {
+                    Step::Refuse("This network needs the installer of your institution.")
+                }
+                Security::Old => {
+                    Step::Refuse("Fedora does not support WEP, because it is not safe.")
+                }
             }
         }
         _ => Step::Nothing,
@@ -226,10 +292,9 @@ pub fn point(networks: &Networks, id: u64) -> Option<&Point> {
 pub fn problem(security: Security, password: &str) -> Option<&'static str> {
     let is_key = password.len() == 64 && password.bytes().all(|byte| byte.is_ascii_hexdigit());
     match security {
-        Security::Password if !is_key && !(8..=63).contains(&password.len()) => {
-            Some("The password has 8 to 63 characters")
-        }
-        _ if password.is_empty() => Some("The password is empty"),
+        Security::Password if password.len() < 8 => Some("at least 8 characters"),
+        Security::Password if !is_key && password.len() > 63 => Some("at most 63 characters"),
+        _ if password.is_empty() => Some("no password"),
         _ => None,
     }
 }
@@ -389,12 +454,100 @@ mod tests {
             point("b", Security::Password),
             point("c", Security::Open),
         ]);
-        let field = Field { id: 98, problem: Some("Too short".into()), ..Field::default() };
-        let rows = rows(Some(&networks), Some(&field));
-        let index = rows.iter().position(|row| matches!(row.shape, Shape::Field)).unwrap();
-        assert_eq!(rows[index - 1].target, Some(Target::Point(98)));
-        assert!(matches!(&rows[index + 1].shape, Shape::Problem(words) if words == "Too short"));
-        assert_eq!(rows[index + 2].target, Some(Target::Point(99)));
+        let mut field = Field { id: 98, ..Field::default() };
+        let rows = |field: &Field| rows(&networks, Some(field), &Search::default());
+        let before = rows(&field);
+        let index = before.iter().position(|row| matches!(row.shape, Shape::Field)).unwrap();
+        assert_eq!(before[index - 1].target, Some(Target::Point(98)));
+        assert_eq!(before[index + 1].target, Some(Target::Point(99)));
+
+        // The reason is in the row of the network, so that no row moves.
+        field.problem = Some("wrong password".into());
+        let after = rows(&field);
+        assert_eq!(detail(&after[index - 1]), "wrong password");
+        assert_eq!(format!("{:?}", &after[index..]), format!("{:?}", &before[index..]));
+    }
+
+    fn detail(row: &Row) -> &str {
+        match &row.shape {
+            Shape::Place { detail, .. } | Shape::Switch { detail, .. } => detail,
+            _ => "",
+        }
+    }
+
+    #[test]
+    fn only_an_exception_has_a_mark() {
+        let on = Link::On("/active".try_into().unwrap());
+        let mut networks = networks(vec![
+            Point { link: on.clone(), ..point("a", Security::Password) },
+            point("b", Security::Password),
+            point("c", Security::Account),
+            point("d", Security::Encrypted),
+        ]);
+        let device = "/device".try_into().unwrap();
+        networks.cables = vec![Cable { id: 1, name: "a".into(), link: Link::Off, device }];
+        let none = Search::default();
+        assert_eq!(rows(&networks, None, &none).iter().map(detail).collect::<String>(), "");
+
+        // The connection with the login page opens it.
+        networks.page = Some("http://login".into());
+        let found = rows(&networks, None, &none);
+        let marked: Vec<&Row> = found.iter().filter(|row| !detail(row).is_empty()).collect();
+        assert_eq!((marked.len(), detail(marked[0])), (1, "login needed"));
+        let target = marked[0].target.unwrap();
+        assert_eq!(
+            (target, step(&networks, target)),
+            (Target::Point(97), Step::Browse("http://login".into()))
+        );
+        networks.cables[0].link = on;
+        assert_eq!(step(&networks, Target::Cable(1)), Step::Browse("http://login".into()));
+
+        let wifi = networks.wifi.as_mut().unwrap();
+        wifi.points = vec![point("e", Security::Open), point("f", Security::Old)];
+        let details = |networks: &Networks| -> Vec<String> {
+            let rows = rows(networks, None, &none);
+            rows.iter().skip(2).map(|row| detail(row).to_owned()).collect()
+        };
+        assert_eq!(details(&networks), ["", "open", "not supported"]);
+        networks.wifi.as_mut().unwrap().is_blocked = true;
+        assert_eq!(details(&networks), ["hardware switch is off"]);
+    }
+
+    #[test]
+    fn a_network_out_of_range_keeps_its_place() {
+        let on = Link::On("/active".try_into().unwrap());
+        let old = networks(vec![
+            Point { link: on, ..point("a", Security::Open) },
+            point("b", Security::Open),
+        ]);
+        let mut new = networks(vec![point("c", Security::Open), point("b", Security::Open)]);
+        let gone = keep_places(Some(&old), &mut new);
+        let search = Search { gone, is_over: false };
+        let found = rows(&new, None, &search);
+        let targets: Vec<Option<Target>> = found[1..].iter().map(|row| row.target).collect();
+        assert_eq!(targets, [None, Some(Target::Point(98)), Some(Target::Point(99))]);
+        assert_eq!(detail(&found[1]), "out of range");
+
+        // It is here again.
+        let mut again = networks(vec![point("a", Security::Open)]);
+        let gone = keep_places(Some(&new), &mut again);
+        assert_eq!(gone, HashSet::from([98, 99]));
+
+        let mut off = networks(Vec::new());
+        off.wifi.as_mut().unwrap().is_on = false;
+        assert_eq!(keep_places(Some(&again), &mut off), HashSet::new());
+        assert_eq!(rows(&off, None, &Search::default()).len(), 1);
+    }
+
+    #[test]
+    fn a_search_shows_shapes_until_it_ends() {
+        let networks = networks(Vec::new());
+        assert!(is_empty(&networks));
+        let mut search = Search::default();
+        assert_eq!(rows(&networks, None, &search).len(), 1 + EXPECTED);
+        search.is_over = true;
+        let rows = rows(&networks, None, &search);
+        assert!(matches!(rows[1].shape, Shape::Nothing("No networks")));
     }
 
     #[test]

@@ -1,13 +1,17 @@
 //! The switches that the kernel has for the Bluetooth radios of the computer.
 
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
 use std::thread;
 
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
 const PATH: &str = "/dev/rfkill";
+
+/// The folder with one folder for each radio.
+const RADIOS: &str = "/sys/class/rfkill";
 
 /// The size of an event in the first version of the interface, which every kernel accepts.
 const SIZE: usize = 8;
@@ -42,6 +46,15 @@ impl Radios {
         }
         Radio { exists: !self.0.is_empty(), is_blocked: self.0.values().any(|hard| *hard) }
     }
+}
+
+/// Returns true for a computer with a Bluetooth radio.
+pub(crate) fn exists() -> bool {
+    let is_bluetooth = |path: PathBuf| {
+        fs::read_to_string(path.join("type")).is_ok_and(|kind| kind.trim() == "bluetooth")
+    };
+    let radios = fs::read_dir(RADIOS).into_iter().flatten().flatten();
+    radios.map(|radio| radio.path()).any(is_bluetooth)
 }
 
 /// Reads the state of the radios. The stream ends at once on a computer without them.

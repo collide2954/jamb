@@ -22,7 +22,7 @@ use jamb_look::{
     Colors, HEADER_HEIGHT, RADIUS, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE, SPACE_INSIDE, TEXT_SIZE,
     colors,
 };
-use jamb_widgets::{cut, measure, paint};
+use jamb_widgets::{cut, keep_places, measure, paint};
 
 use crate::items::{Item, List, ROWS, Selection};
 
@@ -152,7 +152,10 @@ impl Launcher {
     /// Reads the rows from the state, and keeps the selected one if it still exists.
     fn read_items(&mut self) {
         let selected = self.selected().map(|item| item.command.clone());
-        self.items = items::items(self.list, &self.state, &self.apps);
+        let mut items = items::items(self.list, &self.state, &self.apps);
+        // A new window comes after all rows, so that a click does not hit another one.
+        keep_places(&self.items, &mut items, |one, other| one.command == other.command);
+        self.items = items;
         self.found = items::matches(&self.items, &self.query);
         let same =
             |index: &usize| self.items.get(*index).map(|item| &item.command) == selected.as_ref();
@@ -244,9 +247,9 @@ impl Launcher {
 
     fn field(&self, colors: Colors) -> Element<'_, Message> {
         let contents = match self.list {
-            List::All => "Windows, apps and actions",
+            List::All => "Search",
             List::Windows => "Windows",
-            List::Keys => "Actions and keys",
+            List::Keys => "Keys",
         };
         let field = text_input(contents, &self.query)
             .id(Id::new(FIELD))

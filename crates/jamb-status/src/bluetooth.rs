@@ -11,7 +11,7 @@ use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, message};
 
 use crate::networks::{Objects, get};
 use crate::radio::{self, Radio};
-use crate::{OBJECTS, connect};
+use crate::{OBJECTS, connect, follow_again, is_late};
 
 pub(crate) const PROGRAM: &str = "org.bluez";
 pub(crate) const ADAPTER: &str = "org.bluez.Adapter1";
@@ -65,12 +65,15 @@ pub enum Kind {
     Other,
 }
 
+/// Returns true for a computer with a Bluetooth radio, also before its service has answered.
+pub fn exists() -> bool {
+    radio::exists()
+}
+
 pub fn watch() -> UnboundedReceiver<Bluetooth> {
     let (sender, receiver) = unbounded();
     thread::spawn(move || {
-        // Without the system bus there is nothing to show.
-        let _ = zbus::block_on(follow(&sender));
-        let _ = sender.unbounded_send(Bluetooth::default());
+        follow_again(&sender, || zbus::block_on(follow(&sender)));
     });
     receiver
 }
@@ -80,11 +83,14 @@ async fn follow(sender: &UnboundedSender<Bluetooth>) -> zbus::Result<()> {
     let rule = MatchRule::builder().msg_type(message::Type::Signal).sender(PROGRAM).build()?;
     let events = MessageStream::for_match_rule(rule, &connection, None).await?;
     let mut events = stream::select(events.map(|_| None), radio::watch().map(Some));
-    let mut radio = Radio::default();
+    let mut radio = Radio { exists: exists(), is_blocked: false };
     let mut last = None;
     loop {
         // The service runs only on a computer with an adapter, and it can start later.
-        let objects = read_objects(&connection).await.unwrap_or_default();
+        let objects = match read_objects(&connection).await {
+            Err(error) if is_late(&error) => return Err(error),
+            objects => objects.unwrap_or_default(),
+        };
         let present = bluetooth(&objects, radio);
         if last.as_ref() != Some(&present) && sender.unbounded_send(present.clone()).is_err() {
             return Ok(());

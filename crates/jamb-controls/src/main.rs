@@ -7,13 +7,14 @@ mod network;
 mod power;
 mod question;
 mod row;
+mod skeleton;
 mod sound;
 mod view;
 
 use std::pin::Pin;
 use std::sync::mpsc::{Sender as Changes, channel};
 use std::time::Duration;
-use std::{env, mem, thread};
+use std::{env, thread};
 
 use anyhow::{Context, Result};
 use futures::channel::mpsc::{self, UnboundedSender};
@@ -26,22 +27,25 @@ use iced::window::settings::PlatformSpecific;
 use iced::{Element, Event, Size, Task, Theme, event, theme, window};
 use jamb_control::{Command, Panel, Scheme, Sender, State};
 use jamb_look::{Colors, PANEL_WIDTH, colors};
-use jamb_sound::Sound;
+use jamb_sound::{Node, Sound};
 use jamb_status::battery::{self, Battery};
 use jamb_status::bluetooth::{Bluetooth, Device};
 use jamb_status::light;
 use jamb_status::networks::{self, Networks};
 use jamb_status::pair::{self, Request};
 use jamb_status::power::Power;
-use jamb_widgets::paint;
+use jamb_widgets::{keep_places, paint};
 
 use crate::change::{Change, Report};
 use crate::network::{Field, Outcome};
 use crate::question::{About, Question};
 use crate::row::{End, Row, Shape, Target};
 
-/// The time in which the services answer before the window appears. A later answer changes the open window.
+/// The time in which the services answer before the window appears. After it, the window has gray shapes until the answer.
 const PATIENCE: Duration = Duration::from_millis(300);
+
+/// The time in which a search finds the first network.
+const SEARCH: Duration = Duration::from_secs(10);
 
 /// The change of a level with a key, in percent.
 const STEP: u8 = 5;
@@ -58,9 +62,12 @@ struct Controls {
     facts: power::Facts,
     networks: Option<Networks>,
     field: Option<Field>,
+    search: network::Search,
     bluetooth: Option<Bluetooth>,
     work: bluetooth::Work,
     rows: Vec<Row>,
+    /// The kinds of the last rows, for the shapes in their places.
+    kinds: String,
     /// The levels that the user has just changed. The services report them a moment later.
     held: Vec<(Target, u8)>,
     selected: Option<Target>,
@@ -81,6 +88,8 @@ enum Message {
     Networks(Networks),
     Bluetooth(Bluetooth),
     Report(Report),
+    /// The search for networks had enough time.
+    Searched,
     /// A change of the network has ended.
     Outcome(Outcome),
     /// A change of Bluetooth has ended.
@@ -90,6 +99,8 @@ enum Message {
     Press(Press),
     /// The user has clicked a row.
     Click(Target),
+    /// The user has clicked beside the line of a level.
+    Select(Target),
     /// The user wants to remove the network or the device of a row.
     Remove(Target),
     Level(Target, u8),
@@ -234,16 +245,21 @@ impl Controls {
             facts: power::Facts::default(),
             networks: None,
             field: None,
+            search: network::Search::default(),
             bluetooth: None,
             work: bluetooth::Work::default(),
             rows: Vec::new(),
+            kinds: skeleton::read(panel),
             held: Vec::new(),
             selected: None,
             offset: 0.0,
             question: None,
             error: None,
         };
-        controls.facts.light = light::read();
+        if panel == Panel::Power {
+            controls.facts.light = light::read();
+            controls.facts.battery = battery::read();
+        }
         controls.read_rows();
         controls
     }
@@ -269,7 +285,7 @@ impl Controls {
             Panel::Network => self.networks.is_some(),
             Panel::Bluetooth => self.bluetooth.is_some(),
             Panel::Sound => self.sound.is_some(),
-            Panel::Power => self.facts.power.is_some() && self.facts.battery.is_some(),
+            Panel::Power => self.facts.power.is_some(),
         }
     }
 
@@ -326,25 +342,32 @@ impl Controls {
                 self.state = state;
             }
             Message::End => return iced::exit(),
-            Message::Sound(sound) => self.sound = Some(sound),
+            Message::Sound(mut sound) => {
+                if let Some(old) = &self.sound {
+                    let is_same = |one: &Node, other: &Node| one.id == other.id;
+                    keep_places(&old.outputs, &mut sound.outputs, is_same);
+                    keep_places(&old.inputs, &mut sound.inputs, is_same);
+                    keep_places(&old.apps, &mut sound.apps, is_same);
+                }
+                self.sound = Some(sound);
+            }
             Message::Battery(battery) => self.facts.battery = battery,
             Message::Power(power) => self.facts.power = Some(power),
             Message::Networks(mut networks) => {
-                if let Some(old) = self.networks.take().and_then(|networks| networks.wifi)
-                    && let Some(wifi) = &mut networks.wifi
-                {
-                    let points = mem::take(&mut wifi.points);
-                    wifi.points = row::keep_places(&old.points, points, |point| point.id);
+                self.search.gone = network::keep_places(self.networks.as_ref(), &mut networks);
+                let was_empty = self.networks.as_ref().is_some_and(network::is_empty);
+                let is_empty = network::is_empty(&networks);
+                if is_empty && !was_empty {
+                    self.search.is_over = false;
+                    self.wait_for_search();
                 }
                 self.networks = Some(networks);
             }
             Message::Bluetooth(mut bluetooth) => {
-                if let Some(old) = &self.bluetooth {
-                    let devices = mem::take(&mut bluetooth.devices);
-                    bluetooth.devices = row::keep_places(&old.devices, devices, |device| device.id);
-                }
+                self.work.gone = bluetooth::keep_places(self.bluetooth.as_ref(), &mut bluetooth);
                 self.bluetooth = Some(bluetooth);
             }
+            Message::Searched => self.search.is_over = true,
             Message::Linked(outcome) => self.end_link(outcome),
             Message::Pairing(device, request) => self.answer(device, request),
             Message::Report(Report::Failed(error)) => self.error = Some(error),
@@ -368,6 +391,7 @@ impl Controls {
                 self.read_rows();
                 return task;
             }
+            Message::Select(target) => self.selected = Some(target),
             Message::Remove(target) => self.ask_removal(target),
             Message::Level(target, percent) => {
                 self.selected = None;
@@ -398,17 +422,56 @@ impl Controls {
     fn read_rows(&mut self) {
         self.rows = match self.panel {
             Panel::Clock => Vec::new(),
-            Panel::Network => network::rows(self.networks.as_ref(), self.field.as_ref()),
-            Panel::Bluetooth => bluetooth::rows(self.bluetooth.as_ref(), &self.work),
-            Panel::Sound => sound::rows(self.sound.as_ref()),
-            Panel::Power => power::rows(&self.facts, &self.state),
+            Panel::Network => match &self.networks {
+                Some(networks) => network::rows(networks, self.field.as_ref(), &self.search),
+                None => skeleton::rows(&self.kinds),
+            },
+            Panel::Bluetooth => match &self.bluetooth {
+                Some(bluetooth) => bluetooth::rows(bluetooth, &self.work),
+                None => skeleton::rows(&self.kinds),
+            },
+            Panel::Sound => match &self.sound {
+                Some(sound) => sound::rows(sound),
+                None => skeleton::rows(&self.kinds),
+            },
+            Panel::Power => power::rows(&self.facts, &self.state, &self.kinds),
         };
+        self.remember_rows();
         for row in &mut self.rows {
             let held = self.held.iter().find(|(target, _)| Some(*target) == row.target);
             if let (Shape::Level { level, .. }, Some((_, percent))) = (&mut row.shape, held) {
                 level.percent = *percent;
             }
         }
+    }
+
+    /// Keeps the kinds of the rows for the next time. A search or an open field has rows that the next time does not have.
+    fn remember_rows(&mut self) {
+        let is_usual = self.is_complete()
+            && !self.has_open_field()
+            && !self.work.searches
+            && !self.networks.as_ref().is_some_and(network::is_empty);
+        if !is_usual {
+            return;
+        }
+        let kinds = match (self.panel, &self.facts.power) {
+            (Panel::Power, Some(power)) => skeleton::kinds(&power::modes(power)),
+            _ => skeleton::kinds(&self.rows),
+        };
+        if kinds != self.kinds {
+            if let Err(error) = skeleton::write(self.panel, &kinds) {
+                eprintln!("Could not remember the rows: {error}");
+            }
+            self.kinds = kinds;
+        }
+    }
+
+    fn wait_for_search(&self) {
+        let reports = self.reports.clone();
+        thread::spawn(move || {
+            thread::sleep(SEARCH);
+            let _ = reports.unbounded_send(Message::Searched);
+        });
     }
 
     fn press(&mut self, press: Press) -> Task<Message> {
@@ -525,11 +588,9 @@ impl Controls {
             Target::Lock => return self.send(&Command::Run { action: "lock".into() }),
             Target::Suspend => self.change(Change::Suspend),
             Target::End(end) => self.question = Some(Question::new(About::End(end))),
-            Target::Page
-            | Target::Wifi
-            | Target::Point(_)
-            | Target::Cable(_)
-            | Target::Tunnel(_) => return self.run_network(target),
+            Target::Wifi | Target::Point(_) | Target::Cable(_) | Target::Tunnel(_) => {
+                return self.run_network(target);
+            }
             Target::Bluetooth | Target::Peer(_) | Target::Search => self.run_bluetooth(target),
         }
         Task::none()

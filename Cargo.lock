@@ -1646,9 +1646,11 @@ name = "jamb-widgets"
 version = "2026.12.1"
 dependencies = [
  "iced",
+ "iced_runtime",
  "jamb-control",
  "jamb-look",
  "jamb-status",
+ "jamb-widgets",
  "jiff",
  "lucide-icons",
  "rustix 1.1.7",

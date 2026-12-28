@@ -9,6 +9,7 @@ use jamb_status::power::{Left, Limit, Mode, Power};
 use jamb_widgets::status;
 
 use crate::row::{End, Row, Shape, Target};
+use crate::skeleton;
 
 #[derive(Debug, Default)]
 pub struct Facts {
@@ -17,7 +18,8 @@ pub struct Facts {
     pub light: Option<Light>,
 }
 
-pub fn rows(facts: &Facts, state: &State) -> Vec<Row> {
+/// Returns the rows. Only the power modes need a service, and `kinds` are those of their last rows.
+pub fn rows(facts: &Facts, state: &State, kinds: &str) -> Vec<Row> {
     let power = facts.power.as_ref();
     let mut groups: Vec<Vec<Row>> = Vec::new();
 
@@ -32,11 +34,7 @@ pub fn rows(facts: &Facts, state: &State) -> Vec<Row> {
     });
     groups.push(battery.into_iter().chain(light).collect());
 
-    if let Some(power) = power.filter(|power| !power.modes.is_empty()) {
-        let heading = Shape::Heading("Power mode").alone();
-        let modes = power.modes.iter().map(|mode| mode_row(*mode, power));
-        groups.push(std::iter::once(heading).chain(modes).collect());
-    }
+    groups.push(power.map_or_else(|| skeleton::rows(kinds), modes));
 
     let keys = |action: &str| {
         let action = state.actions.iter().find(|other| other.action == action);
@@ -44,8 +42,8 @@ pub fn rows(facts: &Facts, state: &State) -> Vec<Row> {
     };
     let is_dark = state.scheme == Scheme::Dark;
     groups.push(vec![
-        Shape::Switch { name: "Dark", keys: keys("scheme"), on: is_dark }.with(Target::Dark),
-        Shape::Switch { name: "Keep the screen on", keys: String::new(), on: state.awake }
+        Shape::Switch { name: "Dark", detail: keys("scheme"), on: is_dark }.with(Target::Dark),
+        Shape::Switch { name: "Keep the screen on", detail: String::new(), on: state.awake }
             .with(Target::Awake),
     ]);
     let action = |name, keys| Shape::Action { name, keys };
@@ -58,6 +56,10 @@ pub fn rows(facts: &Facts, state: &State) -> Vec<Row> {
     ]);
 
     Row::groups(groups)
+}
+
+pub fn modes(power: &Power) -> Vec<Row> {
+    power.modes.iter().map(|mode| mode_row(*mode, power)).collect()
 }
 
 fn mode_row(mode: Mode, power: &Power) -> Row {
@@ -94,9 +96,9 @@ fn duration(time: Duration) -> String {
 /// Returns what the end of the session means for the open windows.
 pub fn consequence(windows: usize) -> String {
     match windows {
-        0 => "No windows are open.".to_owned(),
-        1 => "One window is open, and unsaved changes in it are lost.".to_owned(),
-        count => format!("{count} windows are open, and unsaved changes in them are lost."),
+        0 => String::new(),
+        1 => "1 window is open. Unsaved changes are lost.".to_owned(),
+        count => format!("{count} windows are open. Unsaved changes are lost."),
     }
 }
 
@@ -142,7 +144,6 @@ mod tests {
             "Battery 87%, 3 h 12 min left",
             "50%",
             "-",
-            "Power mode",
             "Power saver false",
             "Balanced true",
             "Performance false",
@@ -156,12 +157,17 @@ mod tests {
             "Restart ",
             "Power off ",
         ];
-        assert_eq!(names(&rows(&facts, &state)), expected);
+        assert_eq!(names(&rows(&facts, &state, "")), expected);
+
+        // The other rows are at their places before the service for the modes answers.
+        let facts = Facts { power: None, ..facts };
+        let kinds = skeleton::kinds(&rows(&facts, &state, "nnn"));
+        assert_eq!(kinds, "pl-nnn-ss-nnnnn");
     }
 
     #[test]
     fn a_computer_without_a_battery_starts_with_the_switches() {
-        let names = names(&rows(&Facts::default(), &State::default()));
+        let names = names(&rows(&Facts::default(), &State::default(), ""));
         assert_eq!(names.first().map(String::as_str), Some("Dark false"));
         assert_eq!(names.len(), 8);
     }

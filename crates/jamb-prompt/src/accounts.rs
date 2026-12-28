@@ -32,7 +32,7 @@ const NONE: &str = "/";
 /// The name of the password in the settings of a new network, and the label of its field.
 const PASSWORD: (&str, &str) = ("password", "Password");
 
-const NO_DOMAIN: &str = "The username needs a domain, as in name@example.org";
+const NO_DOMAIN: &str = "The username needs the domain of your institution";
 
 #[derive(Clone, Debug)]
 pub struct Accounts {
@@ -137,11 +137,10 @@ impl Accounts {
         let mut warning = String::new();
         loop {
             let value = Secret(user.clone());
-            let name = Field { label: "Username".into(), value, ..Field::default() };
+            let label = "Username, as in name@example.org".into();
+            let name = Field { label, value, ..Field::default() };
             let items = vec![name, field(PASSWORD.1, password)];
-            let text =
-                "The username includes the domain of your institution, as in name@example.org.";
-            let Ok(texts) = ask(&talk, network, text, warning, items).await else {
+            let Ok(texts) = ask(&talk, network, "", warning, items).await else {
                 return;
             };
             let mut texts = texts.into_iter();

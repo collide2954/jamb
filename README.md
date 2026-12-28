@@ -68,12 +68,19 @@ paired device.
 
 - **Network:** the cable, the saved VPN connections and the Wi-Fi networks. A click connects or disconnects one, and a
   field for the password opens below a new network. A new network with an account, such as `eduroam`, opens the password
-  dialog. If the network has a login page, the first row opens it.
+  dialog. If the network has a login page, its row says "login needed", and a click opens the page.
 - **Bluetooth:** the paired devices with their batteries, and a search for new ones. A click connects or disconnects a
   device, or pairs with a new one.
 - **Sound:** the volume, the output and the microphone, and the volume of each app that plays.
 - **Power:** the battery, the brightness and the power mode, and the switches for the dark colors and for a screen that
   stays on. Lock, suspend, log out, restart and power off are below them.
+
+While the panel is open, each row keeps its place. A new network comes below the others, and one that is gone stays as
+"out of range" until you open the panel again. Until its service answers, a panel shows gray shapes in the places of its
+rows. It remembers the kinds of these rows, without any names, in `~/.cache/jamb`.
+
+A dot beside the clock means a new notification. A click on the clock opens the month and the list of notifications. The
+cup is in the bar only while the screen stays on, and a click on it ends that.
 
 The change between light and dark also reaches the apps, through the setting `color-scheme` of GNOME. A GNOME session of
 the same user has the same setting.

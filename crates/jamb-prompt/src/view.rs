@@ -102,7 +102,7 @@ pub fn dialog(form: &Form, passed: Option<Duration>, colors: Colors) -> Element<
     let choices = form.choices().into_iter().enumerate().map(|(index, label)| {
         let message = form.check.is_none().then_some(Message::Choose(index));
         let chosen = form.chosen.get(index).is_some_and(|chosen| *chosen);
-        let choice = check(label, chosen, message, has_ring(Control::Choice(index)), colors);
+        let choice = check(label, "", chosen, message, has_ring(Control::Choice(index)), colors);
         container(choice).center_y(choice_height(label)).into()
     });
     let content = column![

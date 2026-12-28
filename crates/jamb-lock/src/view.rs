@@ -4,12 +4,15 @@ use iced::widget::{Space, button, column, container, row, stack, text, text_inpu
 use iced::{Background, Border, Center, Element, Fill, Theme};
 use jamb_control::{Level, Unread};
 use jamb_look::{
-    Colors, RADIUS, ROW_HEIGHT, SPACE, SPACE_GROUPS, SPACE_INSIDE, TEXT_SIZE, WINDOW_RADIUS,
+    Colors, ICON_SIZE, RADIUS, ROW_HEIGHT, SPACE, SPACE_GROUPS, SPACE_INSIDE, TEXT_SIZE,
+    WINDOW_RADIUS,
 };
 use jamb_status::battery::Battery;
 use jamb_status::music::{Control, Music};
 use jamb_status::network::Network;
-use jamb_widgets::{BOLD, Icon, clock, cut, flat, icon, level, measure, paint, progress, status};
+use jamb_widgets::{
+    BOLD, Icon, clock, cut, flat, icon, level, measure, paint, progress, shape, status, steady,
+};
 
 use crate::field::Field;
 use crate::password::Refusal;
@@ -41,11 +44,11 @@ pub fn screen(lock: &Lock, colors: Colors) -> Element<'_, Message> {
         text(hint(lock.refusal.as_ref(), lock.state.caps_lock)),
     ]
     .align_x(Center);
-    // The level is above the other rows, so that they keep their places.
+    // The level is above the other rows, and the last one keeps its height without music, so that nothing moves.
     let below = column![
         lock.state.level.map(|level| level_card(level, colors)),
         notifications(&lock.state.unread),
-        lock.music.as_ref().map(|music| player(music, colors)),
+        container(lock.music.as_ref().map(|music| player(music, colors))).height(ROW_HEIGHT),
     ]
     .spacing(SPACE)
     .align_x(Center);
@@ -65,7 +68,6 @@ fn level_card<'a>(level: Level, colors: Colors) -> Element<'a, Message> {
 }
 
 fn field(lock: &Lock, colors: Colors) -> Element<'_, Message> {
-    let checks = lock.check.is_some();
     let style = move |_: &Theme, _| text_input::Style {
         background: Background::Color(paint(colors.surface)),
         border: Border::default().rounded(RADIUS).width(1).color(paint(colors.line)),
@@ -74,7 +76,7 @@ fn field(lock: &Lock, colors: Colors) -> Element<'_, Message> {
         value: paint(colors.text),
         selection: paint(colors.accent.with_opacity(0.3)),
     };
-    let input = text_input(if checks { "Checking" } else { "Password" }, &lock.password)
+    let input = text_input("Password", &lock.password)
         .id(FIELD)
         .secure(true)
         .on_input(Message::Password)
@@ -98,16 +100,20 @@ fn hint(refusal: Option<&Refusal>, caps_lock: bool) -> &str {
 }
 
 fn computer<'a>(
-    network: Network,
+    network: Option<Network>,
     battery: Option<Battery>,
     colors: Colors,
 ) -> Element<'a, Message> {
     let battery = battery.map(|battery| {
-        row![icon(status::battery(battery)), text(format!("{}%", battery.percent))]
+        let percent = format!("{}%", battery.percent);
+        let width = steady(&percent);
+        row![icon(status::battery(battery)), text(percent).width(width)]
             .spacing(SPACE_INSIDE)
             .align_y(Center)
     });
-    let network = jamb_widgets::network(status::network(network), colors.text);
+    let image = |network| jamb_widgets::network(status::network(network), colors.text);
+    // The service answers a moment after the start.
+    let network = network.map_or_else(|| shape(ICON_SIZE, ICON_SIZE, colors), image);
     row![network, battery].spacing(SPACE_GROUPS).align_y(Center).into()
 }
 

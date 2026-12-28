@@ -19,5 +19,8 @@ jamb-status.workspace = true
 jamb-widgets.workspace = true
 zbus.workspace = true
 
+[dev-dependencies]
+jamb-widgets = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

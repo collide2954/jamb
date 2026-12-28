@@ -36,7 +36,7 @@ struct Lock {
     state: State,
     now: DateTime,
     battery: Option<Battery>,
-    network: Network,
+    network: Option<Network>,
     music: Option<Music>,
     password: String,
     /// The start of the present check.
@@ -87,7 +87,7 @@ impl Lock {
             state: State::default(),
             now: clock::now(),
             battery: battery::read(),
-            network: Network::default(),
+            network: None,
             music: None,
             password: String::new(),
             check: None,
@@ -137,7 +137,7 @@ impl Lock {
             Message::End => return iced::exit(),
             Message::Minute => self.now = clock::now(),
             Message::Battery(battery) => self.battery = battery,
-            Message::Network(network) => self.network = network,
+            Message::Network(network) => self.network = Some(network),
             Message::Music(music) => self.music = music,
             Message::Control(control) => {
                 if let Some(music) = self.music.clone() {
@@ -157,7 +157,10 @@ impl Lock {
                 self.check = None;
                 match result {
                     Ok(()) => return unlock(),
-                    Err(refusal) => self.refusal = Some(refusal),
+                    Err(refusal) => {
+                        self.refusal = Some(refusal);
+                        self.password.clear();
+                    }
                 }
                 return operation::focus(FIELD);
             }
@@ -173,7 +176,8 @@ impl Lock {
         if self.check.is_some() || self.password.is_empty() {
             return Task::none();
         }
-        let password = std::mem::take(&mut self.password);
+        // The field keeps its dots until the end of the check.
+        let password = self.password.clone();
         self.refusal = None;
         self.frame = Instant::now();
         self.check = Some(self.frame);

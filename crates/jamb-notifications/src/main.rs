@@ -21,7 +21,7 @@ use iced::{Element, Event, Size, Task, Theme, event, theme, window};
 use jamb_control::{CARD, Command, LEVEL, Level, OpenPanel, Panel, Sender, Sharing, State, Unread};
 use jamb_look::{Colors, colors};
 use jamb_widgets::clock::now;
-use jamb_widgets::{level, paint};
+use jamb_widgets::{keep_places, level, paint};
 use jiff::ToSpan;
 use jiff::civil::{Date, DateTime, Weekday};
 use zbus::Connection;
@@ -261,7 +261,7 @@ impl Notifications {
                 if let Some(list) = &mut self.list {
                     list.offset = offset;
                 }
-                Task::none()
+                self.report_unread()
             }
             Message::Nothing => Task::none(),
         }
@@ -302,7 +302,8 @@ impl Notifications {
         };
         list.selected = Some(entry.id);
         list.offset = view::reveal(&list.entries, next, list.offset);
-        operation::scroll_to(view::ROWS, AbsoluteOffset { x: 0.0, y: list.offset })
+        let scroll = operation::scroll_to(view::ROWS, AbsoluteOffset { x: 0.0, y: list.offset });
+        Task::batch([scroll, self.report_unread()])
     }
 
     /// Runs the action of a notification and shows the window of its app.
@@ -369,6 +370,9 @@ impl Notifications {
     }
 
     fn report_unread(&mut self) -> Task<Message> {
+        if let Some(list) = &self.list {
+            view::visible(&list.entries, list.offset).for_each(|id| self.store.see(id));
+        }
         let apps = self.store.unread();
         if self.reported.as_ref() == Some(&apps) {
             return Task::none();
@@ -442,7 +446,7 @@ impl Notifications {
     /// Tells the apps about the changes, and brings the windows up to date.
     fn follow_store(&mut self, signals: impl IntoIterator<Item = Signal>) -> Task<Message> {
         let signals: Vec<Signal> = signals.into_iter().collect();
-        let mut tasks = vec![self.report_unread()];
+        let mut tasks = Vec::new();
         if !signals.is_empty() {
             let send = service::send(self.bus.clone(), signals);
             tasks.push(Task::perform(send, |_| Message::Nothing));
@@ -468,7 +472,11 @@ impl Notifications {
                 tasks.push(open);
             }
         }
-        let entries = self.entries();
+        let mut entries = self.entries();
+        if let Some(list) = &mut self.list {
+            // The newest one is the first only when the panel opens. Until then, it comes after the others.
+            keep_places(&list.entries, &mut entries, |one, other| one.id == other.id);
+        }
         if let Some(list) = &mut self.list
             && list.entries != entries
         {
@@ -480,6 +488,7 @@ impl Notifications {
             let listed = |id: &u32| list.entries.iter().any(|entry| entry.id == *id);
             list.selected = list.selected.filter(listed);
         }
+        tasks.push(self.report_unread());
         Task::batch(tasks)
     }
 }

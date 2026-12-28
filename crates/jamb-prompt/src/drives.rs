@@ -342,7 +342,7 @@ impl Mounter {
             }
             Ok(_) if is_quiet => return,
             Ok(folder) => {
-                let text = "The drive is ready. Click to open it.";
+                let text = "The drive is ready.";
                 (Some(folder), Notice::show(bus, &volume.name, text, "Open").await)
             }
         };

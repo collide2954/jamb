@@ -1,8 +1,10 @@
 //! The controls of a dialog.
 
-use iced::widget::{button, checkbox, container, row, text, text_input};
+use iced::widget::{button, checkbox, container, mouse_area, row, space, text, text_input};
 use iced::{Background, Border, Center, Element, Fill, Font};
-use jamb_look::{Color, Colors, ICON_SIZE, RADIUS, RING_WIDTH, ROW_HEIGHT, SPACE, TEXT_SIZE};
+use jamb_look::{
+    Color, Colors, ICON_SIZE, RADIUS, RING_WIDTH, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE, TEXT_SIZE,
+};
 
 use crate::{Icon, LINE, fill, flat, icon, paint};
 
@@ -59,15 +61,18 @@ where
     }
 }
 
-/// A box with a label. Without a message, the user cannot change it.
+/// A row with a box, its label and the keys for it. A click at any point of the row changes the box, unless there is no
+/// message.
 pub fn check<'a, Message: Clone + 'a>(
     label: &'a str,
+    keys: &'a str,
     checked: bool,
     message: Option<Message>,
     has_ring: bool,
     colors: Colors,
 ) -> Element<'a, Message> {
-    checkbox(checked)
+    let toggle = message.clone();
+    let shape = checkbox(checked)
         .label(label)
         .size(ICON_SIZE)
         .spacing(SPACE)
@@ -79,7 +84,7 @@ pub fn check<'a, Message: Clone + 'a>(
             line_height: text::LineHeight::Relative(1.0),
             shaping: text::Shaping::Basic,
         })
-        .on_toggle_maybe(message.map(|message| move |_| message.clone()))
+        .on_toggle_maybe(toggle.map(|message| move |_| message.clone()))
         .style(move |_, _| {
             let (background, border) = if checked {
                 (colors.accent_fill, colors.accent_fill)
@@ -94,8 +99,15 @@ pub fn check<'a, Message: Clone + 'a>(
                 border: Border::default().rounded(RADIUS).width(width).color(paint(border)),
                 text_color: Some(paint(colors.text)),
             }
-        })
-        .into()
+        });
+    let keys =
+        (!keys.is_empty()).then(|| text(keys).size(SMALL_TEXT_SIZE).color(paint(colors.dim_text)));
+    let content = row![shape, keys, space().width(Fill)].spacing(SPACE).align_y(Center);
+    let area = mouse_area(container(content).center_y(Fill));
+    match message {
+        Some(message) => area.on_press(message).into(),
+        None => area.into(),
+    }
 }
 
 /// The look of the button that runs the action of a dialog. It is gray while it does nothing.
@@ -114,4 +126,27 @@ pub fn main_button(color: Color, colors: Colors, status: button::Status) -> butt
 pub fn with_ring(style: button::Style, has_ring: bool, colors: Colors) -> button::Style {
     let ring = style.border.width(RING_WIDTH).color(paint(colors.accent));
     button::Style { border: if has_ring { ring } else { style.border }, ..style }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::{Point, Size};
+    use jamb_control::Scheme;
+
+    use super::*;
+    use crate::testing::click;
+
+    #[test]
+    fn a_click_anywhere_in_its_row_changes_the_box_once() {
+        let size = Size::new(300.0, ROW_HEIGHT);
+        let clicks = |message: Option<u8>, x, y| {
+            let row =
+                check("Remember", "Space", false, message, false, jamb_look::colors(Scheme::Light));
+            click(row, size, Point::new(x, y)).len()
+        };
+        for (x, y) in [(2.0, 2.0), (8.0, 12.0), (40.0, 12.0), (298.0, 1.0), (298.0, 23.0)] {
+            assert_eq!((clicks(Some(1), x, y), clicks(None, x, y)), (1, 0), "{x} {y}");
+        }
+        assert_eq!(clicks(Some(1), 40.0, 30.0), 0);
+    }
 }

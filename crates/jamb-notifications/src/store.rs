@@ -120,10 +120,10 @@ impl Store {
         self.all.retain(|other| other.id != id);
         self.all.insert(0, Notification::new(id, request, time));
         self.unread.remove(&id);
-        if !transient && !self.list_open {
+        if !transient {
             self.unread.insert(id);
         }
-        // The user sees a new row of the open list at once. A transient notification has no row, so it needs its card.
+        // The open list has a new row for it. A transient notification is never in the list, so it needs its card.
         let has_card = !self.quiet && (transient || !self.list_open);
         if has_card && !self.cards.contains(&id) {
             self.cards.push(id);
@@ -179,6 +179,11 @@ impl Store {
         let action = key.map(|key| Signal::Action { id, key: key.to_owned() });
         let end = if resident { self.end_card(id) } else { self.remove(id, Reason::Dismissed) };
         action.into_iter().chain(end).collect()
+    }
+
+    /// Marks a notification as read, because its row is on the screen.
+    pub fn see(&mut self, id: u32) {
+        self.unread.remove(&id);
     }
 
     /// Opens or closes the list. An open list replaces the cards.
@@ -382,7 +387,9 @@ mod tests {
         assert_eq!(store.set_list_open(true), []);
         assert_eq!((store.cards(), count(&store)), (&[][..], 0));
         store.add(3, request("new"), time());
-        assert_eq!((store.cards(), count(&store), listed(&store)), (&[][..], 0, vec![3, 2, 1]));
+        assert_eq!((store.cards(), count(&store), listed(&store)), (&[][..], 1, vec![3, 2, 1]));
+        store.see(3);
+        assert_eq!(count(&store), 0);
         store.add(4, Request { transient: true, ..request("Volume") }, time());
         assert_eq!(store.cards(), [4]);
         store.set_list_open(false);

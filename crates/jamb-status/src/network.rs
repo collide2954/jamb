@@ -8,7 +8,7 @@ use zbus::connection::Builder;
 
 use zbus::{Connection, MessageStream, OwnedObjectPath, OwnedVariant};
 
-use crate::{changes, connect, property};
+use crate::{changes, connect, follow_again, is_late, property};
 
 pub(crate) const PROGRAM: &str = "org.freedesktop.NetworkManager";
 pub(crate) const PATH: &str = "/org/freedesktop/NetworkManager";
@@ -33,8 +33,7 @@ pub enum Network {
 pub fn watch() -> UnboundedReceiver<Network> {
     let (sender, receiver) = unbounded();
     thread::spawn(move || {
-        // Without NetworkManager there is nothing to show.
-        let _ = zbus::block_on(follow(&sender));
+        follow_again(&sender, || zbus::block_on(follow(&sender)));
     });
     receiver
 }
@@ -44,15 +43,15 @@ async fn follow(sender: &UnboundedSender<Network>) -> zbus::Result<()> {
     let mut changes = MessageStream::for_match_rule(changes(PATH)?, &connection, None).await?;
     let mut last = None;
     loop {
-        let state = read(&connection).await;
-        // The service can start later, and until then there is nothing to show.
-        if state.is_ok() || last.is_some() {
-            let present = state.unwrap_or_default();
-            if last != Some(present) && sender.unbounded_send(present).is_err() {
-                return Ok(());
-            }
-            last = Some(present);
+        let present = match read(&connection).await {
+            Err(error) if is_late(&error) => return Err(error),
+            // Without its service, the computer is not connected.
+            state => state.unwrap_or_default(),
+        };
+        if last != Some(present) && sender.unbounded_send(present).is_err() {
+            return Ok(());
         }
+        last = Some(present);
         if changes.next().await.is_none() {
             return Ok(());
         }

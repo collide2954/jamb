@@ -1,8 +1,8 @@
 //! The dialog. It is a process of its own that ends with its question, so a password stays in memory only for a short time.
 
 use std::io::{self, Write};
+use std::thread;
 use std::time::Instant;
-use std::{mem, thread};
 
 use anyhow::{Context, Result};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -228,9 +228,6 @@ impl Form {
     }
 
     pub fn placeholder(&self, field: usize) -> String {
-        if self.check.is_some() && field == 0 {
-            return "Checking".into();
-        }
         let rights = match &self.question {
             Question::Rights(rights) => rights,
             Question::Fields(question) => {
@@ -299,9 +296,8 @@ impl Form {
         self.refusal = None;
         self.is_warned = false;
         self.check = Some(Instant::now());
-        let empty = vec![String::new(); self.texts.len()];
-        let texts = mem::replace(&mut self.texts, empty);
-        self.focus_first();
+        // The fields keep their dots until the end of the check.
+        let texts = self.texts.clone();
         if matches!(self.question, Question::Fields(_)) {
             let texts = texts.into_iter().map(Secret).collect();
             return Submit::Answer(Answer::Fields { texts, chosen: self.chosen.clone() });
@@ -335,8 +331,28 @@ impl Form {
     }
 
     fn refuse(&mut self, reason: String) {
-        self.check = None;
         self.refusal = Some(reason);
+        self.ask_again();
+    }
+
+    /// Removes the passwords after a check.
+    fn ask_again(&mut self) {
+        self.check = None;
+        for field in 0..self.texts.len() {
+            if self.is_secret(field) {
+                self.texts[field].clear();
+            }
+        }
+        self.focus_first();
+    }
+
+    /// Follows a message of PAM, which can have another question in the same check.
+    fn hear(&mut self, said: Said) -> Step {
+        let step = self.pam.hear(said);
+        if step == Step::Wait && self.check.is_some() && self.pam.question().is_some() {
+            self.ask_again();
+        }
+        step
     }
 }
 
@@ -526,8 +542,8 @@ impl Dialog {
             }
             Message::Said(number, said) => {
                 if number == self.checks {
-                    let step = form.pam.hear(said);
-                    return self.act(step);
+                    let step = form.hear(said);
+                    return Task::batch([self.act(step), self.focus()]);
                 }
             }
             Message::Write(field, text) => form.write(field, text),
@@ -759,6 +775,8 @@ mod tests {
         // The check still runs.
         form.write(0, "two".into());
         assert_eq!(form.submit(), Submit::Nothing);
+        assert_eq!(form.texts, ["one"]);
+        form.refuse(WRONG.into());
         assert_eq!(form.texts, [""]);
     }
 
@@ -853,7 +871,7 @@ mod tests {
         let field = |label: &str, value: &str, is_optional| Field {
             label: label.into(),
             value: Secret(value.into()),
-            is_secret: true,
+            is_secret: label != "Name",
             is_optional,
         };
         Question::Fields(Fields {
@@ -885,11 +903,37 @@ mod tests {
         let texts = ["eve", "tiger", ""].map(|text| Secret(text.into())).to_vec();
         let answer = Answer::Fields { texts, chosen: vec![false, true] };
         assert_eq!(form.press(1), Some(Submit::Answer(answer)));
-        assert_eq!((form.texts.concat().as_str(), form.placeholder(0).as_str()), ("", "Checking"));
-        assert_eq!(form.press(0), None);
+        // The dots stay, but the user cannot change them.
+        form.write(1, "lion".into());
+        assert_eq!(form.texts, ["eve", "tiger", ""]);
+        assert_eq!((form.can_submit(), form.press(0)), (false, None));
         form.follow(fields("Wrong password"));
         assert_eq!((form.texts[0].as_str(), form.hint()), ("ada", Some("Wrong password")));
         assert_eq!(form.chosen, [false, false]);
+    }
+
+    #[test]
+    fn a_refusal_removes_only_the_password() {
+        let mut form = Form::new(fields(""));
+        form.write(1, "tiger".into());
+        form.submit();
+        form.refuse(FAILED.into());
+        assert_eq!((form.texts.concat().as_str(), form.focus), ("ada", Control::Field(1)));
+        assert_eq!((form.check, form.hint()), (None, Some(FAILED)));
+    }
+
+    #[test]
+    fn a_check_can_have_another_question() {
+        let asks = |text: &str| Said::Asks { text: text.into(), is_secret: true };
+        let mut form = rights();
+        form.hear(asks("Password:"));
+        form.write(0, "tiger".into());
+        assert_eq!(form.submit(), Submit::Password("tiger".into()));
+        assert_eq!(form.pam.submit("tiger".into()), Step::Send("tiger".into()));
+        assert_eq!(form.texts, ["tiger"]);
+        form.hear(asks("Code:"));
+        assert_eq!((form.check, form.texts[0].as_str()), (None, ""));
+        assert_eq!(form.placeholder(0), "Code");
     }
 
     #[test]

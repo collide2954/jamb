@@ -12,7 +12,7 @@ use crate::networks::{
     Cable, DEVICE, PROFILE, Point, Properties, SETTINGS_PATH, Security, Settings, Tunnel,
     read_settings,
 };
-use crate::{PROPERTIES, connect, property, reason};
+use crate::{PROPERTIES, connect, is_missing, property, reason};
 
 const SECURITY: &str = "802-11-wireless-security";
 
@@ -41,6 +41,7 @@ const ANY: &str = "/";
 pub struct Failure {
     /// Another password can help.
     pub needs_password: bool,
+    /// A sentence, or two words for the row of the network if another password can help.
     pub text: String,
 }
 
@@ -144,7 +145,7 @@ pub fn ask_account(point: &Point) -> Result<(), Failure> {
             connection.call_method(Some(DIALOG), DIALOG_PATH, Some(DIALOG), "Connect", &body);
         match call.await {
             Ok(_) => Ok(()),
-            Err(zbus::Error::MethodError(name, ..)) if name.ends_with(".ServiceUnknown") => {
+            Err(error) if is_missing(&error) => {
                 Err(Failure::new("The password dialog does not run"))
             }
             Err(error) => Err(error.into()),
@@ -476,8 +477,8 @@ fn device_result(reason: u32) -> Result<bool, Failure> {
     Err(match reason {
         // The user has ended the connection, or started another one.
         39 | 60 => return Ok(false),
-        7 => Failure::password("The password is wrong"),
-        8..=11 => Failure::password("The network refused the password or did not answer"),
+        7 => Failure::password("wrong password"),
+        8..=11 => Failure::password("wrong password, or no answer"),
         5 | 15..=17 => Failure::new("The network assigned no address"),
         40 => Failure::new("The cable is not connected"),
         53 => Failure::new("The network is out of range"),
@@ -497,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_wrong_password_needs_another_one() {
-        let wrong = Some(Err(Failure::password("The password is wrong")));
+        let wrong = Some(Err(Failure::password("wrong password")));
         let mut progress = device();
         assert_eq!(progress.device(120, 7), None);
         assert_eq!(progress.connection(4, 3), wrong);

@@ -103,8 +103,18 @@ fn top(entries: &[Entry], index: usize) -> f32 {
 }
 
 pub fn list_height(entries: &[Entry]) -> f32 {
-    let below = if entries.is_empty() { HEADER_HEIGHT } else { LINE + HEADER_HEIGHT };
-    MONTH_HEIGHT + LINE + rows_height(entries) + below
+    let rows = if entries.is_empty() { 0.0 } else { LINE + rows_height(entries) };
+    MONTH_HEIGHT + LINE + HEADER_HEIGHT + rows
+}
+
+/// Returns the notifications whose rows are completely on the screen.
+pub fn visible(entries: &[Entry], offset: f32) -> impl Iterator<Item = u32> {
+    let end = offset + rows_height(entries) + 0.5;
+    let is_visible = move |index| {
+        let top = top(entries, index);
+        top + 0.5 >= offset && entries.get(index).is_some_and(|entry| top + entry.height <= end)
+    };
+    (0..entries.len()).filter(move |index| is_visible(*index)).map(|index| entries[index].id)
 }
 
 /// Returns the offset at which a row is completely visible, as near as possible to the present one.
@@ -193,9 +203,7 @@ fn on(selected: bool, colors: Colors, status: button::Status) -> button::Style {
 pub fn list(list: &List, now: DateTime, colors: Colors) -> Element<'_, Message> {
     let month = calendar(list, now.date(), colors);
     if list.entries.is_empty() {
-        let nothing = text("No notifications").color(paint(colors.dim_text));
-        let nothing = container(nothing).padding([0.0, SPACE]).center_y(HEADER_HEIGHT);
-        return column![month, line(colors), nothing].into();
+        return column![month, line(colors), head(true, colors)].into();
     }
     let rows = list.entries.iter().enumerate().flat_map(|(index, entry)| {
         let selected = list.selected == Some(entry.id);
@@ -206,6 +214,15 @@ pub fn list(list: &List, now: DateTime, colors: Colors) -> Element<'_, Message> 
         .id(ROWS)
         .height(rows_height(&list.entries))
         .on_scroll(|view| Message::Scrolled(view.absolute_offset().y));
+    column![month, line(colors), head(false, colors), line(colors), rows].into()
+}
+
+/// The row above the notifications, which has the same height without them.
+fn head<'a>(is_empty: bool, colors: Colors) -> Element<'a, Message> {
+    if is_empty {
+        let nothing = text("No notifications").color(paint(colors.dim_text));
+        return container(nothing).padding([0.0, SPACE]).center_y(HEADER_HEIGHT).into();
+    }
     let keys = text("Shift+Delete").size(SMALL_TEXT_SIZE).color(paint(colors.dim_text));
     let clear = row![text("Clear"), keys].spacing(SPACE).align_y(Alignment::Center);
     let clear = button(container(clear).center_y(Fill))
@@ -213,9 +230,8 @@ pub fn list(list: &List, now: DateTime, colors: Colors) -> Element<'_, Message> 
         .height(ROW_HEIGHT)
         .on_press(Message::Clear)
         .style(move |_, status| flat(colors, false, status));
-    let clear =
-        container(clear).padding([0.0, SPACE_INSIDE]).align_right(Fill).center_y(HEADER_HEIGHT);
-    column![month, line(colors), rows, line(colors), clear].into()
+    let clear = container(clear).padding([0.0, SPACE_INSIDE]).align_right(Fill);
+    clear.center_y(HEADER_HEIGHT).into()
 }
 
 /// The month, with the numbers of the weeks at the left.
@@ -331,5 +347,20 @@ mod tests {
         assert!(close(reveal(&entries, 19, 0.0), 20.0 * height - LINE - LONGEST));
         assert!(close(reveal(&entries, 2, 500.0), 2.0 * height));
         assert!(close(reveal(&entries[..2], 1, 0.0), 0.0));
+    }
+
+    #[test]
+    fn a_row_below_the_visible_part_is_not_seen() {
+        let entry = |id| Entry {
+            id,
+            ..entry(Request { title: "T".into(), ..Request::default() }, ROW_LINES)
+        };
+        let entries: Vec<Entry> = (0..20).map(entry).collect();
+        let seen = |offset| visible(&entries, offset).collect::<Vec<u32>>();
+        let first = seen(0.0);
+        assert!(first.starts_with(&[0, 1, 2]) && !first.contains(&19));
+        let last = seen(reveal(&entries, 19, 0.0));
+        assert!(last.contains(&19) && !last.contains(&0));
+        assert_eq!(visible(&entries[..2], 0.0).collect::<Vec<u32>>(), [0, 1]);
     }
 }

@@ -5,37 +5,31 @@ use jamb_sound::{Node, Sound};
 
 use crate::row::{Row, Shape, Target};
 
-/// Returns the rows. Without a state, `PipeWire` has not answered yet.
-pub fn rows(sound: Option<&Sound>) -> Vec<Row> {
-    let Some(sound) = sound else {
-        return vec![Shape::Nothing("Waiting for the sound").alone()];
-    };
-    let mut rows = vec![Shape::Heading("Output").alone()];
-    add_devices(&mut rows, Device::Sound, &sound.outputs, "No output");
-    rows.extend([Shape::Line.alone(), Shape::Heading("Microphone").alone()]);
-    add_devices(&mut rows, Device::Microphone, &sound.inputs, "No microphone");
-    if !sound.apps.is_empty() {
-        rows.extend([Shape::Line.alone(), Shape::Heading("Apps").alone()]);
-        rows.extend(sound.apps.iter().map(|app| {
-            let name = Some(name(app, &sound.apps).to_owned());
-            Shape::Level { name, level: level(Device::Sound, app) }.with(Target::Volume(app.id))
-        }));
-    }
-    rows
+/// Returns the rows for the output, the microphone and the apps. Their icons tell the groups.
+pub fn rows(sound: &Sound) -> Vec<Row> {
+    let apps = sound.apps.iter().map(|app| {
+        let name = Some(name(app, &sound.apps).to_owned());
+        Shape::Level { name, level: level(Device::Sound, app) }.with(Target::Volume(app.id))
+    });
+    Row::groups([
+        devices(Device::Sound, &sound.outputs, "No output"),
+        devices(Device::Microphone, &sound.inputs, "No microphone"),
+        apps.collect(),
+    ])
 }
 
-fn add_devices(rows: &mut Vec<Row>, of: Device, nodes: &[Node], nothing: &'static str) {
-    if nodes.is_empty() {
-        rows.push(Shape::Nothing(nothing).alone());
-    }
+/// Returns the volume of the present device, and all devices if the user has a choice.
+fn devices(of: Device, nodes: &[Node], nothing: &'static str) -> Vec<Row> {
     let present = nodes.iter().find(|node| node.is_default);
-    rows.extend(present.map(|node| {
+    let volume = present.map(|node| {
         Shape::Level { name: None, level: level(of, node) }.with(Target::Volume(node.id))
-    }));
-    rows.extend(nodes.iter().map(|node| {
+    });
+    let choices = nodes.iter().filter(|_| nodes.len() > 1).map(|node| {
         let choice = Shape::Choice { name: node.name.clone(), detail: "", chosen: node.is_default };
         choice.with(Target::Device(node.id))
-    }));
+    });
+    let nothing = nodes.is_empty().then(|| Shape::Nothing(nothing).alone());
+    nothing.into_iter().chain(volume).chain(choices).collect()
 }
 
 const fn level(of: Device, node: &Node) -> Level {
@@ -63,9 +57,20 @@ mod tests {
             outputs: vec![node(1, "Speakers", "", false), node(2, "Headset", "", true)],
             ..Sound::default()
         };
-        let targets: Vec<Target> =
-            rows(Some(&sound)).into_iter().filter_map(|row| row.target).collect();
+        let targets: Vec<Target> = rows(&sound).into_iter().filter_map(|row| row.target).collect();
         assert_eq!(targets, [Target::Volume(2), Target::Device(1), Target::Device(2)]);
+    }
+
+    #[test]
+    fn a_device_without_another_one_shows_only_its_volume() {
+        let sound = Sound { outputs: vec![node(1, "Speakers", "", true)], ..Sound::default() };
+        let expected = [
+            Shape::Level { name: None, level: level(Device::Sound, &sound.outputs[0]) }
+                .with(Target::Volume(1)),
+            Shape::Line.alone(),
+            Shape::Nothing("No microphone").alone(),
+        ];
+        assert_eq!(format!("{:?}", rows(&sound)), format!("{expected:?}"));
     }
 
     #[test]

@@ -9,9 +9,9 @@ pub fn time(time: DateTime) -> String {
     clock::text(time, "%a, %b %-d %H:%M")
 }
 
-/// Returns the number of all new notifications.
-pub fn unread(state: &State) -> u32 {
-    state.unread.iter().map(|app| app.count).fold(0, u32::saturating_add)
+/// Returns true if an app has a new notification.
+pub fn has_news(state: &State) -> bool {
+    state.unread.iter().any(|app| app.count > 0)
 }
 
 /// Returns true if a panel is open on this output.
@@ -101,10 +101,12 @@ mod tests {
     }
 
     #[test]
-    fn the_bell_counts_the_notifications_of_all_apps() {
+    fn the_mark_beside_the_clock_needs_a_new_notification() {
         let app = |name: &str, count| Unread { app: name.into(), count };
-        let state = State { unread: vec![app("Mail", 2), app("Chat", 5)], ..State::default() };
-        assert_eq!((unread(&state), unread(&State::default())), (7, 0));
+        let state = |unread| State { unread, ..State::default() };
+        assert!(has_news(&state(vec![app("Mail", 0), app("Chat", 5)])));
+        assert!(!has_news(&state(vec![app("Mail", 0)])));
+        assert!(!has_news(&state(Vec::new())));
     }
 
     #[test]

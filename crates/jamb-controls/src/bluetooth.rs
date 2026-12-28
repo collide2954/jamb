@@ -1,13 +1,14 @@
 //! The rows of the panel for Bluetooth, and the pairing with a new device.
 
-use std::thread;
+use std::collections::HashSet;
+use std::{mem, thread};
 
-use jamb_status::bluetooth::{Bluetooth, Device};
+use jamb_status::bluetooth::{Bluetooth, Device, Switch};
 use jamb_status::pair::{self, Request};
-use jamb_widgets::status;
+use jamb_widgets::{Skeleton, status};
 
 use crate::question::{About, Question};
-use crate::row::{Row, Shape, Target};
+use crate::row::{self, Row, Shape, Target};
 use crate::{Controls, Message};
 
 /// The changes that have started and not ended.
@@ -17,7 +18,11 @@ pub struct Work {
     devices: Vec<u64>,
     /// The new state of the switch, until the adapter has it.
     switch: Option<bool>,
-    searches: bool,
+    pub searches: bool,
+    /// The new devices that do not answer any more.
+    pub gone: HashSet<u64>,
+    /// The new devices that the user has clicked. They stay in their group after the pairing.
+    found: HashSet<u64>,
 }
 
 /// The result of a change.
@@ -29,44 +34,50 @@ pub struct Outcome {
     error: Option<String>,
 }
 
-pub fn rows(bluetooth: Option<&Bluetooth>, work: &Work) -> Vec<Row> {
-    let Some(Bluetooth { switch, devices }) = bluetooth else {
-        return vec![Shape::Nothing("Waiting for Bluetooth").alone()];
+/// Keeps the devices at the places that they already have in the panel. A new device that does not answer any more stays,
+/// because it can come back.
+pub fn keep_places(old: Option<&Bluetooth>, new: &mut Bluetooth) -> HashSet<u64> {
+    let (Some(old), Some(Switch { is_on: true, .. })) = (old, new.switch) else {
+        return HashSet::new();
     };
-    let Some(switch) = switch else {
+    let leave = |device: &Device| (!device.is_paired).then(|| device.clone());
+    let devices = mem::take(&mut new.devices);
+    let (devices, gone) = row::keep_places(&old.devices, devices, |device| device.id, leave);
+    new.devices = devices;
+    gone
+}
+
+pub fn rows(bluetooth: &Bluetooth, work: &Work) -> Vec<Row> {
+    let Bluetooth { switch: Some(switch), devices } = bluetooth else {
         return vec![Shape::Nothing("No Bluetooth adapter").alone()];
     };
-    let keys = match work.switch {
-        Some(true) => "turning on",
-        Some(false) => "turning off",
-        None => "",
-    };
-    let is_on = switch.is_on && !switch.is_blocked;
-    let shape = Shape::Switch { name: "Bluetooth", keys: keys.into(), on: is_on };
+    let is_on = work.switch.unwrap_or(switch.is_on) && !switch.is_blocked;
+    let detail = if switch.is_blocked { "hardware switch is off" } else { "" };
+    let shape = Shape::Switch { name: "Bluetooth", detail: detail.into(), on: is_on };
     let mut first = vec![shape.with(Target::Bluetooth)];
-    if switch.is_blocked {
-        first.push(Shape::Nothing("A switch of the computer has turned it off").alone());
-    }
-    if !is_on {
+    if !is_on || !switch.is_on {
         return first;
     }
     let place = |device: &Device| {
+        let is_gone = work.gone.contains(&device.id);
         let detail = match device.battery {
+            _ if is_gone => "out of range".into(),
             _ if work.devices.contains(&device.id) => "connecting".into(),
             Some(percent) if device.is_connected => format!("{percent}%"),
             _ => String::new(),
         };
         let icon = status::device(device.kind);
         let chosen = device.is_connected;
-        Shape::Place { icon, name: device.name.clone(), detail, chosen, locked: false }
-            .with(Target::Peer(device.id))
+        let shape = Shape::Place { icon, name: device.name.clone(), detail, chosen };
+        if is_gone { shape.alone() } else { shape.with(Target::Peer(device.id)) }
     };
-    let (paired, new): (Vec<&Device>, Vec<&Device>) = devices.iter().partition(|it| it.is_paired);
+    let is_old = |device: &&Device| device.is_paired && !work.found.contains(&device.id);
+    let (paired, new): (Vec<&Device>, Vec<&Device>) = devices.iter().partition(is_old);
     first.extend(paired.into_iter().map(place));
     let last = if work.searches {
         let mut rows = vec![Shape::Heading("New devices").alone()];
         if new.is_empty() {
-            rows.push(Shape::Nothing("Searching. The device must be ready to pair.").alone());
+            rows.push(Shape::Skeleton(Skeleton::Place).alone());
         }
         rows.extend(new.into_iter().map(place));
         rows
@@ -122,6 +133,7 @@ impl Controls {
             self.change_bluetooth(Some(id), &name, move || pair::connect_device(&device));
         } else {
             self.work.devices.push(id);
+            self.work.found.insert(id);
             let reports = self.reports.clone();
             let place = Box::new(device.clone());
             let ask = move |request| {
@@ -199,7 +211,7 @@ impl Controls {
 
 #[cfg(test)]
 mod tests {
-    use jamb_status::bluetooth::{Kind, Switch};
+    use jamb_status::bluetooth::Kind;
 
     use super::*;
 
@@ -226,7 +238,7 @@ mod tests {
     #[test]
     fn new_devices_appear_only_during_a_search() {
         let state = state(true, false, vec![device(1, false, false), device(2, true, true)]);
-        let found = |work: &Work| targets(&rows(Some(&state), work));
+        let found = |work: &Work| targets(&rows(&state, work));
         assert_eq!(found(&Work::default()), [Target::Bluetooth, Target::Peer(2), Target::Search]);
         let work = Work { searches: true, ..Work::default() };
         assert_eq!(found(&work), [Target::Bluetooth, Target::Peer(2), Target::Peer(1)]);
@@ -236,17 +248,17 @@ mod tests {
     fn a_blocked_radio_shows_only_the_switch() {
         for (is_on, is_blocked) in [(true, true), (false, false), (false, true)] {
             let state = state(is_on, is_blocked, vec![device(1, true, false)]);
-            assert_eq!(targets(&rows(Some(&state), &Work::default())), [Target::Bluetooth]);
+            assert_eq!(targets(&rows(&state, &Work::default())), [Target::Bluetooth]);
         }
         let none = Bluetooth::default();
-        assert_eq!(targets(&rows(Some(&none), &Work::default())), []);
+        assert_eq!(targets(&rows(&none, &Work::default())), []);
     }
 
     #[test]
     fn only_a_connected_device_shows_its_battery() {
         let state = state(true, false, vec![device(1, true, true), device(2, true, false)]);
         let details = |work: &Work| -> Vec<String> {
-            let rows = rows(Some(&state), work);
+            let rows = rows(&state, work);
             let detail = |row: Row| match row.shape {
                 Shape::Place { detail, .. } => Some(detail),
                 _ => None,
@@ -256,5 +268,44 @@ mod tests {
         assert_eq!(details(&Work::default()), ["80%", ""]);
         let work = Work { devices: vec![2], ..Work::default() };
         assert_eq!(details(&work), ["80%", "connecting"]);
+    }
+
+    #[test]
+    fn the_switch_shows_the_wish_of_the_user_at_once() {
+        for (is_on, wish) in [(true, false), (false, true)] {
+            let state = state(is_on, false, vec![device(1, true, false)]);
+            let work = Work { switch: Some(wish), ..Work::default() };
+            let rows = rows(&state, &work);
+            assert_eq!(rows.len(), 1);
+            assert!(matches!(rows[0].shape, Shape::Switch { on, .. } if on == wish));
+        }
+    }
+
+    #[test]
+    fn a_new_device_keeps_its_place() {
+        let old = state(
+            true,
+            false,
+            vec![device(1, true, false), device(2, false, false), device(3, false, false)],
+        );
+        let mut work = Work { searches: true, found: HashSet::from([2]), ..Work::default() };
+        let places = |state: &Bluetooth, work: &Work| -> Vec<Option<Target>> {
+            let rows = rows(state, work).into_iter().skip(1);
+            let is_place = |row: &Row| matches!(row.shape, Shape::Place { .. });
+            rows.filter(is_place).map(|row| row.target).collect()
+        };
+        let [one, two, three] = [1, 2, 3].map(|id| Some(Target::Peer(id)));
+        assert_eq!(places(&old, &work), [one, two, three]);
+
+        // The second one is paired now, and the third one does not answer.
+        let mut new = state(true, false, vec![device(2, true, true), device(1, true, false)]);
+        work.gone = keep_places(Some(&old), &mut new);
+        assert_eq!(work.gone, HashSet::from([3]));
+        assert_eq!(places(&new, &work), [one, two, None]);
+
+        // The user has removed the first one.
+        let mut last = state(true, false, vec![device(2, true, true)]);
+        work.gone = keep_places(Some(&new), &mut last);
+        assert_eq!(places(&last, &work), [two, None]);
     }
 }

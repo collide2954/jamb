@@ -28,8 +28,6 @@ const OUTPUT: usize = 4096;
 /// The highest number of letters of an error in a notification.
 const LONGEST: usize = 200;
 
-const NO_MESSAGE: &str = "The app gave no reason.";
-
 /// Returns the name for an app that only has a program.
 pub fn app_of(program: &[String]) -> &str {
     program.first().and_then(|path| path.rsplit('/').next()).unwrap_or_default()
@@ -123,7 +121,8 @@ fn follow(mut command: Command, unit: Option<&str>) -> Option<String> {
     let text = output.lock().unwrap_or_else(PoisonError::into_inner);
     let text = String::from_utf8_lossy(&text).into_owned();
     let error = last_line(&text).or_else(|| journal(unit?));
-    Some(error.unwrap_or_else(|| NO_MESSAGE.into()))
+    // Without any output, the notification has only its title.
+    Some(error.unwrap_or_default())
 }
 
 /// Returns the text of an error without its number.
@@ -209,8 +208,8 @@ mod tests {
         let terminal =
             "echo starting >&2; echo 'emacs: standard input is not a tty' >&2; echo >&2; exit 1";
         assert_eq!(run(terminal).unwrap(), "emacs: standard input is not a tty");
-        assert_eq!(run("exit 3").unwrap(), NO_MESSAGE);
-        assert_eq!(run("kill -SEGV $$").unwrap(), NO_MESSAGE);
+        assert_eq!(run("exit 3").unwrap(), "");
+        assert_eq!(run("kill -SEGV $$").unwrap(), "");
         let missing = follow(Command::new("/usr/bin/a-program-that-does-not-exist"), None);
         assert_eq!(missing.unwrap(), "No such file or directory");
     }

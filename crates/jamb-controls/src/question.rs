@@ -45,8 +45,8 @@ impl Question {
     pub fn heading(&self) -> String {
         match &self.about {
             About::End(End::LogOut) => "Log out?".into(),
-            About::End(End::Restart) => "Restart the computer?".into(),
-            About::End(End::PowerOff) => "Power off the computer?".into(),
+            About::End(End::Restart) => "Restart?".into(),
+            About::End(End::PowerOff) => "Power off?".into(),
             About::Network(point) => format!("Remove {}?", point.name),
             About::Device(device) => format!("Remove {}?", device.name),
             About::Compare { device, .. } | About::Type { device, .. } => {
@@ -55,25 +55,26 @@ impl Question {
         }
     }
 
+    /// Returns the result of the action, or nothing if the heading says everything.
     pub fn text(&self, windows: usize) -> String {
         match &self.about {
             About::End(_) => power::consequence(windows),
             About::Network(point) => match point.security {
                 Security::Account => {
-                    "The next connection needs the account again, and some institutions need their installer for it."
+                    "The next connection needs your account again. Some institutions also need their installer."
                 }
                 Security::Certificate => {
-                    "Jamb cannot add this network again. The installer of your institution can."
+                    "Only the installer of your institution can add it again."
                 }
                 Security::Open | Security::Encrypted => {
-                    "The computer no longer connects to this network by itself."
+                    "The computer no longer connects to it by itself."
                 }
                 _ => "The next connection needs the password again.",
             }
             .into(),
-            About::Device(_) => "To use the device again, you have to pair it again.".into(),
+            About::Device(_) => "To use it again, you have to pair it again.".into(),
             About::Compare { .. } => "The device has to show the same number.".into(),
-            About::Type { .. } => "Type this number there, and then press Enter.".into(),
+            About::Type { .. } => "Type this number on the device. Then press Enter.".into(),
         }
     }
 
@@ -108,6 +109,14 @@ impl Question {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_open_windows_need_a_text() {
+        let question = Question::new(About::End(End::LogOut));
+        assert_eq!(question.text(0), "");
+        assert_eq!(question.text(1), "1 window is open. Unsaved changes are lost.");
+        assert_eq!(question.text(3), "3 windows are open. Unsaved changes are lost.");
+    }
 
     #[test]
     fn a_question_starts_on_cancel() {
