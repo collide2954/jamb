@@ -82,6 +82,8 @@ pub struct Store {
     /// The notifications that the user has not seen in the list.
     unread: BTreeSet<u32>,
     list_open: bool,
+    /// Each notification goes to the list without a card.
+    quiet: bool,
 }
 
 impl Store {
@@ -111,7 +113,9 @@ impl Store {
     }
 
     /// Adds a notification, or replaces the one with the same number.
-    pub fn add(&mut self, id: u32, request: Request, time: DateTime) -> Vec<Signal> {
+    pub fn add(&mut self, id: u32, mut request: Request, time: DateTime) -> Vec<Signal> {
+        // Without a card and without a row, the user would never see it.
+        request.transient &= !self.quiet;
         let transient = request.transient;
         self.all.retain(|other| other.id != id);
         self.all.insert(0, Notification::new(id, request, time));
@@ -120,7 +124,8 @@ impl Store {
             self.unread.insert(id);
         }
         // The user sees a new row of the open list at once. A transient notification has no row, so it needs its card.
-        if (transient || !self.list_open) && !self.cards.contains(&id) {
+        let has_card = !self.quiet && (transient || !self.list_open);
+        if has_card && !self.cards.contains(&id) {
             self.cards.push(id);
         }
         let mut signals = Vec::new();
@@ -183,6 +188,16 @@ impl Store {
             return Vec::new();
         }
         self.unread.clear();
+        self.end_cards()
+    }
+
+    /// Hides the cards, for example while a program sees the screen. They do not come back afterward.
+    pub fn set_quiet(&mut self, quiet: bool) -> Vec<Signal> {
+        self.quiet = quiet;
+        if quiet { self.end_cards() } else { Vec::new() }
+    }
+
+    fn end_cards(&mut self) -> Vec<Signal> {
         self.cards.clone().into_iter().filter_map(|id| self.end_card(id)).collect()
     }
 }
@@ -376,6 +391,19 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_screen_shows_no_card() {
+        let mut store = with(1);
+        assert_eq!(store.set_quiet(true), []);
+        store.add(2, Request { critical: true, ..request("Battery") }, time());
+        store.add(3, Request { transient: true, ..request("Copied") }, time());
+        assert_eq!((store.cards(), count(&store), listed(&store)), (&[][..], 3, vec![3, 2, 1]));
+        store.set_quiet(false);
+        assert_eq!(store.cards(), [0; 0]);
+        store.add(4, request("After"), time());
+        assert_eq!(store.cards(), [4]);
+    }
+
+    #[test]
     fn a_click_runs_the_default_action_and_ends_the_notification() {
         let pair = |key: &str, name: &str| (key.to_owned(), name.to_owned());
         let actions = vec![pair("default", "Open"), pair("reply", "Reply"), pair("empty", " ")];
@@ -424,7 +452,7 @@ mod tests {
 
         #[test]
         fn the_cards_and_the_list_agree(
-            steps in prop::collection::vec((0u8..7, 1u32..9, any::<bool>()), 0..60),
+            steps in prop::collection::vec((0u8..8, 1u32..9, any::<bool>()), 0..60),
         ) {
             let mut store = Store::default();
             for (step, id, flag) in steps {
@@ -434,9 +462,11 @@ mod tests {
                     3 => _ = store.end_card(id),
                     4 => _ = store.activate(id, None),
                     5 => _ = store.set_list_open(flag),
+                    6 => _ = store.set_quiet(flag),
                     _ => _ = store.clear(),
                 }
-                prop_assert!(store.cards().len() <= CARDS);
+                let most = if store.quiet { 0 } else { CARDS };
+                prop_assert!(store.cards().len() <= most);
                 prop_assert!(store.cards().iter().all(|card| store.get(*card).is_some()));
                 let rows = listed(&store);
                 prop_assert!(store.unread.iter().all(|id| rows.contains(id)));

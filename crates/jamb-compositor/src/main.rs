@@ -2,6 +2,7 @@
 
 mod backend;
 mod background;
+mod capture;
 mod cards;
 mod control;
 mod cursor;

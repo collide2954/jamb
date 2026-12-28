@@ -1,15 +1,15 @@
 //! The look of a card and of the panel.
 
 use iced::font::Weight;
-use iced::widget::scrollable::{self, Scrollbar};
 use iced::widget::text::Wrapping;
 use iced::widget::{Column, Row, button, column, container, mouse_area, row, space, text};
-use iced::{Alignment, Background, Border, Color, Element, Fill, Font};
+use iced::{Alignment, Border, Color, Element, Fill, Font};
 use jamb_look::{
     Colors, HEADER_HEIGHT, RADIUS, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE, SPACE_INSIDE, TEXT_SIZE,
 };
 use jamb_widgets::{
-    BOLD, Icon, WRAPPING, cut, flat, icon, measure, measure_bold, measure_height, paint,
+    BOLD, Icon, LINE, WRAPPING, cut, fill, filled, flat, icon, line, measure, measure_bold,
+    measure_height, paint, scroll,
 };
 use jiff::civil::{Date, DateTime};
 
@@ -26,9 +26,6 @@ pub const ROW_LINES: u8 = 2;
 
 /// The name of the scrolling area.
 pub const ROWS: &str = "rows";
-
-/// The width of a line between two areas.
-const LINE: f32 = 1.0;
 
 /// The highest visible part of the list.
 const LONGEST: f32 = 360.0;
@@ -180,10 +177,6 @@ fn notification(entry: &Entry, colors: Colors, selected: bool) -> Element<'_, Me
         .into()
 }
 
-fn fill(color: jamb_look::Color) -> button::Style {
-    button::Style { background: Some(Background::Color(paint(color))), ..button::Style::default() }
-}
-
 /// The look of a small button on a row, which can have the color of the selection.
 fn on(selected: bool, colors: Colors, status: button::Status) -> button::Style {
     let pointed = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -193,26 +186,6 @@ fn on(selected: bool, colors: Colors, status: button::Status) -> button::Style {
         (true, false) => colors.selected,
     };
     button::Style { border: Border::default().rounded(RADIUS), ..fill(color) }
-}
-
-/// The look of a button with a gray background.
-fn filled(selected: bool, colors: Colors, status: button::Status) -> button::Style {
-    let pointed = matches!(status, button::Status::Hovered | button::Status::Pressed);
-    let (base, color) = if selected {
-        (colors.fill_text.with_opacity(0.2), colors.fill_text)
-    } else {
-        (colors.selected, colors.text)
-    };
-    let background = if pointed { color.with_opacity(0.2) } else { base };
-    button::Style {
-        text_color: paint(color),
-        border: Border::default().rounded(RADIUS),
-        ..fill(background)
-    }
-}
-
-fn line<'a>(colors: Colors) -> Element<'a, Message> {
-    container(space()).width(Fill).height(LINE).style(move |_| paint(colors.line).into()).into()
 }
 
 /// The panel with the month and the notifications.
@@ -228,26 +201,10 @@ pub fn list(list: &List, now: DateTime, colors: Colors) -> Element<'_, Message> 
         let line = (index > 0).then(|| line(colors));
         line.into_iter().chain([notification(entry, colors, selected)])
     });
-    let bar = Scrollbar::new().width(SPACE_INSIDE).scroller_width(SPACE_INSIDE).margin(0);
-    let rows = scrollable::Scrollable::with_direction(
-        Column::with_children(rows).width(Fill),
-        scrollable::Direction::Vertical(bar),
-    )
-    .id(ROWS)
-    .height(rows_height(&list.entries))
-    .on_scroll(|view| Message::Scrolled(view.absolute_offset().y))
-    .style(move |theme, status| {
-        let rail = scrollable::Rail {
-            background: None,
-            border: Border::default(),
-            scroller: scrollable::Scroller {
-                background: Background::Color(paint(colors.dim_text)),
-                border: Border::default(),
-            },
-        };
-        let default = scrollable::default(theme, status);
-        scrollable::Style { vertical_rail: rail, ..default }
-    });
+    let rows = scroll(Column::with_children(rows).width(Fill).into(), colors)
+        .id(ROWS)
+        .height(rows_height(&list.entries))
+        .on_scroll(|view| Message::Scrolled(view.absolute_offset().y));
     let keys = text("Shift+Delete").size(SMALL_TEXT_SIZE).color(paint(colors.dim_text));
     let clear = row![text("Clear"), keys].spacing(SPACE).align_y(Alignment::Center);
     let clear = button(container(clear).center_y(Fill))
@@ -304,7 +261,7 @@ fn calendar(list: &List, today: Date, colors: Colors) -> Element<'_, Message> {
                 .center(Fill)
                 .height(ROW_HEIGHT)
                 .style(move |_| container::Style {
-                    background: Some(Background::Color(background)),
+                    background: Some(background.into()),
                     border: Border::default().rounded(RADIUS),
                     ..container::Style::default()
                 })

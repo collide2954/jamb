@@ -1,6 +1,5 @@
 //! The launcher of Jamb. It lists the windows, the apps and the actions of the desktop with their keys.
 
-mod apps;
 mod items;
 
 use std::env;
@@ -17,6 +16,7 @@ use iced::{
     Alignment, Background, Border, Color, Element, Event, Fill, Size, Task, Theme, event, theme,
     window,
 };
+use jamb_apps::{App, Languages};
 use jamb_control::{Command, Sender, State};
 use jamb_look::{
     Colors, HEADER_HEIGHT, RADIUS, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE, SPACE_INSIDE, TEXT_SIZE,
@@ -24,7 +24,6 @@ use jamb_look::{
 };
 use jamb_widgets::{cut, measure, paint};
 
-use crate::apps::{App, Languages};
 use crate::items::{Item, List, ROWS, Selection};
 
 const WIDTH: f32 = 640.0;
@@ -71,7 +70,7 @@ fn main() -> Result<()> {
         jamb_control::connect().context("Could not connect to the compositor")?;
     // With the first state, the window has its final size from the start.
     let state = states.next().context("The compositor sent no state")??;
-    let launcher = Launcher::new(sender, list, state, apps::load(&Languages::of_user()));
+    let launcher = Launcher::new(sender, list, state, jamb_apps::load(&Languages::of_user()));
     let size = launcher.size();
     let states = jamb_widgets::listen(states, |state| state.map_or(Message::End, Message::State));
     let start = jamb_widgets::once((launcher, states));

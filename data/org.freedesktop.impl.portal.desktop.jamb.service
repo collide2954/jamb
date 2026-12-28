@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.jamb
+Exec=/usr/bin/false
+SystemdService=jamb-portal.service

@@ -4,13 +4,16 @@
 mod app;
 mod desktop;
 mod memory;
+mod viewer;
 
 use std::thread;
 use std::time::Duration;
 
 use app::{App, Event};
 use desktop::{BLUE, Desktop, GREEN, RED};
-use jamb_control::{CARD, Command, Device, LEVEL, Level};
+use jamb_control::{CARD, Command, Device, LEVEL, Level, SHARE, Sharing};
+use viewer::Viewer;
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::FailureReason;
 
 const ESCAPE: u32 = 1;
 const CAPS_LOCK: u32 = 58;
@@ -920,6 +923,198 @@ fn a_video_keeps_the_screen_on_until_its_window_is_hidden() {
     assert!(!desktop.wait(|_| true).locked);
     desktop.press(&[SUPER, N]);
     desktop.wait(|state| state.locked);
+}
+
+#[test]
+fn only_a_component_can_capture() {
+    let desktop = Desktop::start(800, 600);
+    let app = Viewer::connect(&desktop, "wayland-1");
+    let component = Viewer::connect(&desktop, "jamb-wayland-1/components");
+    assert!(app.sees("wl_shm") && component.sees("wl_shm"));
+    for name in ["ext_image_copy", "ext_output_image", "ext_foreign_toplevel"] {
+        assert!(!app.sees(name), "An app sees {name}");
+        assert!(component.sees(name), "A component does not see {name}");
+    }
+}
+
+#[test]
+fn a_shared_screen_follows_its_changes() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    let mut viewer = Viewer::screen(&desktop, false);
+    desktop.wait(|state| state.sharing == Some(Sharing::Screen));
+    assert_eq!(viewer.size(), (800, 600));
+    let capture = viewer.picture();
+    assert_eq!(capture.damage, (0, 0, 800, 600));
+    assert_eq!(capture.pixel(100, 100), RED);
+    assert_eq!(capture.pixel(700, 500), desktop.picture().pixel(700, 500));
+    viewer.nothing_changes();
+
+    app.paint(GREEN);
+    // The request before still waits, and gets the change.
+    let capture = viewer.result(Duration::from_secs(5)).unwrap();
+    assert_eq!(capture.pixel(100, 100), GREEN);
+    assert_eq!(capture.damage, (9, 35, 300, 200));
+
+    viewer.end();
+    desktop.wait(|state| state.sharing.is_none());
+}
+
+#[test]
+fn the_pointer_is_in_a_picture_only_by_request() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.pointer(150, 150);
+    app.show_cursor(BLUE);
+    let mut without = Viewer::screen(&desktop, false);
+    let mut screen = Viewer::screen(&desktop, true);
+    let mut window = Viewer::window(&desktop, "Notes", true);
+    let left = 150 - app::HOTSPOT;
+    assert_eq!(without.picture().area_of(BLUE), None);
+    assert_eq!(screen.picture().area_of(BLUE), Some((left, left, 16, 16)));
+    // The window is at 9 and 35.
+    assert_eq!(window.picture().area_of(BLUE), Some((left - 9, left - 35, 16, 16)));
+
+    // A movement changes only a picture with the pointer.
+    without.nothing_changes();
+    screen.request();
+    window.request();
+    desktop.pointer(600, 400);
+    let patience = Duration::from_secs(5);
+    assert_eq!(screen.result(patience).unwrap().area_of(RED), Some((9, 35, 300, 200)));
+    assert_eq!(window.result(patience).unwrap().area_of(BLUE), None);
+    assert!(without.result(Duration::from_millis(400)).is_none());
+}
+
+#[test]
+fn a_shared_window_is_alone_in_its_picture() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    let _other = App::open(&desktop, "Other", BLUE, (700, 500));
+    let mut viewer = Viewer::window(&desktop, "Notes", false);
+    assert_eq!(viewer.size(), (300, 200));
+    desktop.wait(|state| state.sharing == Some(Sharing::Windows));
+    let capture = viewer.picture();
+    for (x, y) in [(0, 0), (299, 0), (0, 199), (299, 199), (150, 100)] {
+        assert_eq!(capture.pixel(x, y), RED);
+    }
+
+    // The app also draws while the window is on no screen.
+    desktop.press(&[SUPER, DIGIT_2]);
+    desktop.wait(|state| state.outputs[0].workspace == 2);
+    viewer.request();
+    app.paint(GREEN);
+    app.wait(|event| *event == Event::Frame);
+    assert_eq!(viewer.result(Duration::from_secs(5)).unwrap().pixel(0, 0), GREEN);
+}
+
+#[test]
+fn a_window_with_another_size_needs_another_buffer() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    app.wait(|event| *event == Event::Focus(true));
+    let mut viewer = Viewer::window(&desktop, "Notes", false);
+    viewer.picture();
+    viewer.request();
+    desktop.press(&[SUPER, LEFT]);
+    app.wait(|event| matches!(event, Event::Size(width, _) if *width != 300));
+    assert_eq!(viewer.refusal(), FailureReason::BufferConstraints);
+    let size = viewer.size();
+    assert_ne!(size, (300, 200));
+    assert_eq!(viewer.picture().pixel(size.0 - 1, size.1 - 1), RED);
+}
+
+#[test]
+fn a_component_can_follow_the_cursor_over_a_window() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    desktop.pointer(19, 55);
+    app.show_cursor(BLUE);
+    let mut viewer = Viewer::cursor(&desktop, "Notes");
+    viewer.wait_for_pointer(Some((10, 20)));
+    assert_eq!(viewer.size(), (64, 64));
+    let capture = viewer.picture();
+    assert_eq!(capture.area_of(BLUE), Some((0, 0, 16, 16)));
+    assert_eq!(capture.area_of(RED), None);
+    assert_eq!(viewer.hotspot(), Some((app::HOTSPOT, app::HOTSPOT)));
+    // The cursor alone is no share.
+    assert_eq!(desktop.wait(|_| true).sharing, None);
+    desktop.pointer(600, 400);
+    viewer.wait_for_pointer(None);
+}
+
+#[test]
+fn a_locked_session_shares_nothing() {
+    let mut desktop = Desktop::start_with(800, 600, "motion = false", "");
+    let _app = App::open(&desktop, "Notes", RED, (300, 200));
+    let mut screen = Viewer::screen(&desktop, true);
+    let mut window = Viewer::window(&desktop, "Notes", true);
+    assert!(screen.picture().area_of(RED).is_some() && window.picture().area_of(RED).is_some());
+    screen.request();
+    window.request();
+    let _screen = lock(&mut desktop);
+    let patience = Duration::from_secs(5);
+    let captures = [screen.result(patience).unwrap(), window.result(patience).unwrap()];
+    for capture in captures {
+        let color = capture.pixel(0, 0);
+        let (width, height) = capture.size;
+        let is_even = (0..width).all(|x| (0..height).all(|y| capture.pixel(x, y) == color));
+        assert!(is_even && color != RED && color != GREEN);
+    }
+    screen.nothing_changes();
+    desktop.end_lock_screen("unlock\n");
+    assert!(screen.result(patience).unwrap().area_of(RED).is_some());
+}
+
+#[test]
+fn a_share_ends_with_its_window_or_by_the_user() {
+    let mut desktop = Desktop::start(800, 600);
+    let app = App::open(&desktop, "Notes", RED, (300, 200));
+    let mut window = Viewer::window(&desktop, "Notes", false);
+    let mut screen = Viewer::screen(&desktop, false);
+    window.picture();
+    drop(app);
+    window.wait_for_end();
+    desktop.wait(|state| state.sharing.is_some() && state.windows.is_empty());
+    screen.picture();
+    screen.request();
+    // The request may get the picture without the window, or end with the share.
+    desktop.send(&Command::StopSharing);
+    screen.wait_for_end();
+    desktop.wait(|state| state.sharing.is_none());
+}
+
+#[test]
+fn a_share_keeps_the_screen_on() {
+    let idle = "[idle]\ndim = 0\nlock = 0.01";
+    let mut desktop = Desktop::start_with(800, 600, "motion = false", idle);
+    let mut viewer = Viewer::screen(&desktop, false);
+    thread::sleep(Duration::from_millis(1500));
+    assert!(!desktop.wait(|_| true).locked);
+    viewer.end();
+    desktop.wait(|state| state.locked);
+}
+
+#[test]
+fn the_question_about_a_share_opens_by_itself_and_takes_no_earlier_key() {
+    let mut desktop = Desktop::start(800, 600);
+    let mut app = App::open(&desktop, "Notes", RED, (300, 200));
+    app.wait(|event| *event == Event::Focus(true));
+    let mut question = App::open_part(&desktop, SHARE, BLUE, (400, 100));
+    question.wait(|event| *event == Event::Focus(true));
+    assert_eq!(desktop.picture().area_of(BLUE), Some((200, 35, 400, 100)));
+    desktop.press(&[DOWN]);
+    question.wait(|event| *event == Event::Key(DOWN, true));
+    desktop.pointer(700, 500);
+    desktop.click(BUTTON_LEFT);
+    question.wait(|event| *event == Event::Close);
+    app.wait(|event| *event == Event::Focus(true));
+
+    // A locked session does not show it.
+    desktop.press(&[SUPER, ESCAPE]);
+    desktop.wait(|state| state.locked);
+    let question = App::open_part(&desktop, SHARE, BLUE, (400, 100));
+    assert_eq!(question.events, [Event::Close]);
 }
 
 #[test]

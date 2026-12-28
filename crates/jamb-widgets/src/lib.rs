@@ -13,10 +13,11 @@ use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::text::{self, LineHeight, Paragraph as _, Shaping};
 use iced::font::Weight;
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use iced::widget::{Text, button, text as label};
-use iced::{Background, Border, Font, Pixels, Settings, Size};
+use iced::widget::scrollable::{self, Scrollable, Scrollbar};
+use iced::widget::{Text, button, container, space, text as label};
+use iced::{Background, Border, Element, Fill, Font, Pixels, Settings, Size};
 use jamb_control::{State, States};
-use jamb_look::{Color, Colors, FONT, ICON_SIZE, RADIUS, TEXT_SIZE};
+use jamb_look::{Color, Colors, FONT, ICON_SIZE, RADIUS, SPACE_INSIDE, TEXT_SIZE};
 use lucide_icons::LUCIDE_FONT_BYTES;
 
 /// The font of a heading.
@@ -86,6 +87,56 @@ pub fn flat(colors: Colors, selected: bool, status: button::Status) -> button::S
         border: Border::default().rounded(RADIUS),
         ..button::Style::default()
     }
+}
+
+/// The width of a line between two areas.
+pub const LINE: f32 = 1.0;
+
+/// A line over the full width.
+pub fn line<'a, Message: 'a>(colors: Colors) -> Element<'a, Message> {
+    container(space()).width(Fill).height(LINE).style(move |_| paint(colors.line).into()).into()
+}
+
+/// The look of a button that is an area of one color.
+pub fn fill(color: Color) -> button::Style {
+    button::Style { background: Some(Background::Color(paint(color))), ..button::Style::default() }
+}
+
+/// The look of a button with a gray background. On a selected row, it has the color of the text there.
+pub fn filled(selected: bool, colors: Colors, status: button::Status) -> button::Style {
+    let pointed = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    let (base, color) = if selected {
+        (colors.fill_text.with_opacity(0.2), colors.fill_text)
+    } else {
+        (colors.selected, colors.text)
+    };
+    let background = if pointed { color.with_opacity(0.2) } else { base };
+    button::Style {
+        text_color: paint(color),
+        border: Border::default().rounded(RADIUS),
+        ..fill(background)
+    }
+}
+
+/// A list with more rows than its height, and a thin mark at the right.
+pub fn scroll<'a, Message: 'a>(
+    content: Element<'a, Message>,
+    colors: Colors,
+) -> Scrollable<'a, Message> {
+    let bar = Scrollbar::new().width(SPACE_INSIDE).scroller_width(SPACE_INSIDE).margin(0);
+    let direction = scrollable::Direction::Vertical(bar);
+    Scrollable::with_direction(content, direction).style(move |theme, status| {
+        let rail = scrollable::Rail {
+            background: None,
+            border: Border::default(),
+            scroller: scrollable::Scroller {
+                background: Background::Color(paint(colors.dim_text)),
+                border: Border::default(),
+            },
+        };
+        let default = scrollable::default(theme, status);
+        scrollable::Style { vertical_rail: rail, ..default }
+    })
 }
 
 fn paragraph(content: &str, size: f32, font: Font, width: Option<f32>) -> Paragraph {

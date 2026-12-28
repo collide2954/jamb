@@ -1,0 +1,25 @@
+[package]
+name = "jamb-portal"
+description = "The backend of Jamb for xdg-desktop-portal, which shares a screen or a window with an app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+iced.workspace = true
+jamb-apps.workspace = true
+jamb-control.workspace = true
+jamb-look.workspace = true
+jamb-widgets.workspace = true
+pipewire.workspace = true
+rustix = { workspace = true, features = ["fs"] }
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+zbus.workspace = true
+
+[lints]
+workspace = true

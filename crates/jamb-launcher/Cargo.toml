@@ -11,13 +11,13 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 iced.workspace = true
+jamb-apps.workspace = true
 jamb-control.workspace = true
 jamb-look.workspace = true
 jamb-widgets.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

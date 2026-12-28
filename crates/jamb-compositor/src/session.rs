@@ -126,8 +126,8 @@ pub fn spawn(jamb: &Jamb, app: &str, program: &[String]) {
     run(command);
 }
 
-/// Returns the name of a unit as the convention of the desktops defines it. A hyphen divides its parts, so the hyphens
-/// of the app are escaped.
+/// Returns the name of a unit as the convention of the desktops defines it, from which the portal reads the app. A hyphen
+/// divides its parts, so the hyphens of the app are escaped.
 fn unit(app: &str, process: u32, number: u32) -> String {
     let mut name = String::from("app-jamb-");
     for byte in app.bytes() {
@@ -137,7 +137,7 @@ fn unit(app: &str, process: u32, number: u32) -> String {
             let _ = write!(name, "\\x{byte:02x}");
         }
     }
-    format!("{name}-{process}-{number}")
+    format!("{name}@{process}n{number}.service")
 }
 
 fn pairs(jamb: &Jamb) -> impl Iterator<Item = String> {
@@ -173,8 +173,8 @@ mod tests {
 
     #[test]
     fn a_unit_has_the_name_of_its_app() {
-        assert_eq!(unit("org.gnome.Nautilus", 7, 1), "app-jamb-org.gnome.Nautilus-7-1");
-        assert_eq!(unit("claude-desktop", 7, 2), "app-jamb-claude\\x2ddesktop-7-2");
+        assert_eq!(unit("org.gnome.Nautilus", 7, 1), "app-jamb-org.gnome.Nautilus@7n1.service");
+        assert_eq!(unit("claude-desktop", 7, 2), "app-jamb-claude\\x2ddesktop@7n2.service");
     }
 
     #[test]

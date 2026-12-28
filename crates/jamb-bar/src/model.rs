@@ -78,6 +78,7 @@ mod tests {
             app_id: "org.example.Editor".into(),
             hidden: false,
             focused: false,
+            handle: String::new(),
         }
     }
 

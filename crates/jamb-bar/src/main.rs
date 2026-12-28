@@ -116,9 +116,11 @@ impl Bar {
             let width = model::name_width(windows.len(), size.width);
             row(windows.into_iter().map(|window| name(window, width, colors))).into()
         });
-        let content = row![row(workspaces), Space::new().width(SPACE), names, self.clock(output)]
-            .height(HEIGHT)
-            .align_y(Alignment::Center);
+        let sharing = self.state.sharing.map(|_| stop_sharing(colors));
+        let content =
+            row![row(workspaces), Space::new().width(SPACE), names, sharing, self.clock(output)]
+                .height(HEIGHT)
+                .align_y(Alignment::Center);
         let line =
             container(space()).width(Fill).height(1).style(move |_| paint(colors.line).into());
         column![content, line].into()
@@ -152,6 +154,15 @@ fn name(window: &Window, width: f32, colors: Colors) -> Element<'_, Message> {
     let hide = Message::Send(Command::Hide { id: window.id });
     mouse_area(item(label.into(), colors, window.focused).on_press(focus))
         .on_middle_press(hide)
+        .into()
+}
+
+/// The mark as long as an app sees a screen or a window. A click ends this for all apps.
+fn stop_sharing<'a>(colors: Colors) -> Element<'a, Message> {
+    let content = row![icon(Icon::ScreenShare), text("Stop sharing")];
+    let content = content.spacing(SPACE_INSIDE).align_y(Alignment::Center);
+    item(container(content).padding([0.0, SPACE]).into(), colors, false)
+        .on_press(Message::Send(Command::StopSharing))
         .into()
 }
 

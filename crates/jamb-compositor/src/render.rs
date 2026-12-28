@@ -1,7 +1,9 @@
 //! The picture of an output.
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
-use jamb_desk::Desk;
+use jamb_desk::{Desk, WindowId};
 use jamb_look::{Color, Colors, SHADOW_WIDTH, WINDOW_RADIUS, colors};
 use smithay::backend::renderer::Color32F;
 use smithay::backend::renderer::element::memory::MemoryRenderBufferRenderElement;
@@ -15,7 +17,7 @@ use smithay::backend::renderer::element::{Id, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::desktop::utils::send_frames_surface_tree;
-use smithay::desktop::{PopupManager, Window};
+use smithay::desktop::{PopupManager, Space, Window};
 use smithay::input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData};
 use smithay::output::Output;
 use smithay::reexports::wayland_server::Resource;
@@ -23,10 +25,14 @@ use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size};
 use smithay::wayland::compositor::with_states;
 
-use crate::background;
+use crate::backend::Backend;
+use crate::background::{self, Background};
+use crate::cards::Card;
 use crate::cursor::Cursors;
-use crate::frame::{EdgeElement, Look, Rounded};
-use crate::state::Jamb;
+use crate::frame::{EdgeElement, Look, Programs, Rounded};
+use crate::lock::Lock;
+use crate::overlay::Overlay;
+use crate::state::{Jamb, Opened};
 
 render_elements! {
     pub Element<=GlesRenderer>;
@@ -53,12 +59,7 @@ impl Pointer<'_> {
         match self.cursor {
             CursorImageStatus::Hidden => {}
             CursorImageStatus::Surface(surface) if surface.is_alive() => {
-                let hotspot = with_states(surface, |states| {
-                    let data = states.data_map.get::<CursorImageSurfaceData>();
-                    data.and_then(|data| data.lock().ok())
-                        .map_or((0, 0).into(), |data| data.hotspot)
-                });
-                let at = physical(self.at - hotspot.to_f64()).to_i32_round::<i32>();
+                let at = physical(self.at - surface_hotspot(surface)).to_i32_round::<i32>();
                 elements.extend(render_elements_from_surface_tree(
                     renderer,
                     surface,
@@ -90,6 +91,31 @@ impl Pointer<'_> {
     }
 }
 
+/// Returns the place in the image of the cursor to which it points.
+fn hotspot(cursor: &CursorImageStatus, cursors: &mut Cursors, scale: f64) -> Point<f64, Logical> {
+    let icon = match cursor {
+        CursorImageStatus::Surface(surface) if surface.is_alive() => {
+            return surface_hotspot(surface);
+        }
+        CursorImageStatus::Named(icon) => *icon,
+        CursorImageStatus::Surface(_) | CursorImageStatus::Hidden => CursorIcon::Default,
+    };
+    cursors.picture(icon, whole(scale)).map_or_default(|picture| picture.hotspot.to_f64())
+}
+
+fn surface_hotspot(surface: &WlSurface) -> Point<f64, Logical> {
+    with_states(surface, |states| {
+        let data = states.data_map.get::<CursorImageSurfaceData>();
+        data.and_then(|data| data.lock().ok()).map_or_default(|data| data.hotspot.to_f64())
+    })
+}
+
+/// Returns the whole scale in which a cursor has enough pixels.
+#[expect(clippy::cast_possible_truncation, reason = "The scale is at most 4")]
+pub fn whole(scale: f64) -> i32 {
+    scale.ceil() as i32
+}
+
 fn named(
     cursors: &mut Cursors,
     icon: CursorIcon,
@@ -97,8 +123,7 @@ fn named(
     renderer: &mut GlesRenderer,
     scale: f64,
 ) -> Option<Element> {
-    #[expect(clippy::cast_possible_truncation, reason = "The scale is at most 4")]
-    let picture = cursors.picture(icon, scale.ceil() as i32)?;
+    let picture = cursors.picture(icon, whole(scale))?;
     let at = (at - picture.hotspot.to_f64()).to_physical(Scale::from(scale));
     MemoryRenderBufferRenderElement::from_buffer(
         renderer,
@@ -166,105 +191,190 @@ fn area_of_color(id: &Id, size: Size<i32, Physical>, color: Color32F, opacity: f
     SolidColorRenderElement::new(id.clone(), whole, commit, color, Kind::Unspecified).into()
 }
 
+/// The parts of the state that a picture of an output shows.
+pub struct Scene<'a> {
+    output: Output,
+    area: Rectangle<i32, Logical>,
+    target: Size<i32, Physical>,
+    scale: f64,
+    colors: Colors,
+    /// The place of the pointer in the space of all outputs, or nothing if the picture leaves it out.
+    pub pointer: Option<Point<f64, Logical>>,
+    /// The opacity of the dark layer over a dimmed screen.
+    pub darkness: f32,
+    /// How much of the lock screen is visible, from 0 to 1.
+    level: f32,
+    lock_window: Option<Window>,
+    lock: Option<&'a Lock>,
+    programs: &'a Programs,
+    space: &'a Space<Window>,
+    desk: &'a Desk,
+    windows: &'a mut BTreeMap<WindowId, Opened>,
+    cards: &'a mut [Card],
+    overlay: Option<&'a mut Overlay>,
+    cursor: &'a CursorImageStatus,
+    cursors: &'a mut Cursors,
+    drag_icon: Option<&'a WlSurface>,
+    cover: &'a Id,
+    shade: &'a Id,
+    background: &'a Background,
+}
+
+impl Scene<'_> {
+    /// The color behind the windows.
+    pub fn clear(&self) -> Color32F {
+        paint(self.colors.desktop)
+    }
+
+    /// Returns the elements of the picture from the highest to the lowest one.
+    pub fn elements(&mut self, renderer: &mut GlesRenderer) -> Vec<Element> {
+        let (area, target, scale, level) = (self.area, self.target, self.scale, self.level);
+        let colors = self.colors;
+        let mut elements = Vec::new();
+        if self.darkness > 0.0 {
+            elements.push(area_of_color(self.shade, target, Color32F::BLACK, self.darkness));
+        }
+        if let Some(at) = self.pointer.filter(|at| area.to_f64().contains(*at)) {
+            let at = at - area.loc.to_f64();
+            let (cursor, cursors) = (self.cursor, &mut *self.cursors);
+            let pointer = Pointer { at, cursor, cursors, drag_icon: self.drag_icon };
+            elements.extend(pointer.elements(renderer, scale));
+        }
+        if level > 0.0 {
+            let whole = Rectangle::from_size(target);
+            if let Some(window) = &self.lock_window {
+                let content = content(window, renderer, whole, scale, level);
+                elements.extend(content.map(Element::Bar));
+            }
+            let blurred = self.background.blurred(&self.output, target, scale, level);
+            // Text on the picture is readable only with a color between them.
+            let color = if blurred.is_some() { colors.veil } else { colors.desktop };
+            elements.push(area_of_color(
+                self.cover,
+                target,
+                paint(color.with_opacity(1.0)),
+                level * color.opacity,
+            ));
+            elements.extend(blurred.map(Element::from));
+        }
+        // A locked session is not only below the lock screen. It is not drawn at all.
+        let visible = level < 1.0;
+        for window in self.space.elements_for_output(&self.output).rev().filter(|_| visible) {
+            if self.lock.is_some_and(|lock| lock.has(window)) {
+                continue;
+            }
+            let Some(location) = self.space.element_location(window) else {
+                continue;
+            };
+            let at = (location - area.loc).to_f64().to_physical(scale).to_i32_round::<i32>();
+            let size = window.geometry().size.to_f64().to_physical(scale).to_i32_round();
+            let frame = Rectangle::new(at, size);
+            elements.extend(menus(window, renderer, at, scale));
+            let content = content(window, renderer, frame, scale, 1.0);
+
+            let opened = self.windows.iter_mut().find(|(_, opened)| opened.window == *window);
+            let card = self.cards.iter_mut().find(|card| card.window == *window);
+            let above =
+                self.overlay.as_deref_mut().filter(|overlay| overlay.window() == Some(window));
+            let edge = opened
+                .map(|(id, opened)| (&mut opened.edge, line_color(self.desk, *id, &colors)))
+                .or_else(|| card.map(|card| (&mut card.edge, colors.line)))
+                .or_else(|| above.map(|overlay| (&mut overlay.edge, colors.line)));
+            let Some((edge, line)) = edge else {
+                // The bar ends at the edges of the monitor.
+                elements.extend(content.map(Element::Bar));
+                continue;
+            };
+            let look = look(line, &colors, scale);
+            elements.extend(content.map(|part| {
+                Element::Window(Rounded::new(self.programs, part, frame, look.radius, target))
+            }));
+            elements.push(Element::Edge(edge.element(self.programs, frame, look)));
+        }
+        if visible {
+            let picture = self.background.sharp(&self.output, target, scale);
+            elements.extend(picture.map(Element::from));
+        }
+        elements
+    }
+}
+
 impl Jamb {
+    /// Returns the renderer and what it draws on an output.
+    pub fn scene(&mut self, output: &Output) -> Option<(&mut Backend, Scene<'_>)> {
+        let area = self.space.output_geometry(output)?;
+        let at = self.pointer.current_location();
+        let hidden = self.lock.as_ref().is_some_and(|lock| lock.hides_pointer(at));
+        let scene = Scene {
+            output: output.clone(),
+            area,
+            target: output.current_mode().map_or((1, 1).into(), |mode| mode.size),
+            scale: output.current_scale().fractional_scale(),
+            colors: colors(self.settings.scheme),
+            pointer: (!hidden).then_some(at),
+            darkness: self.idle.darkness(),
+            level: self.lock_level(),
+            lock_window: self.lock_window(output),
+            lock: self.lock.as_ref(),
+            programs: &self.programs,
+            space: &self.space,
+            desk: &self.desk,
+            windows: &mut self.windows,
+            cards: &mut self.cards,
+            overlay: self.overlay.as_mut(),
+            cursor: &self.cursor,
+            cursors: &mut self.cursors,
+            drag_icon: self.drag_icon.as_ref(),
+            cover: &self.cover,
+            shade: &self.shade,
+            background: &self.background,
+        };
+        Some((&mut self.backend, scene))
+    }
+
     /// Draws an output. The result is true if the backend reports when the frame is on the screen.
     pub fn render(&mut self, output: &Output) -> Result<bool> {
-        let Some(area) = self.space.output_geometry(output) else {
+        let Some((backend, mut scene)) = self.scene(output) else {
             return Ok(false);
         };
-        let scale = output.current_scale().fractional_scale();
-        let colors = colors(self.settings.scheme);
-        let at = self.pointer.current_location();
-        let level = self.lock_level();
-        let darkness = self.idle.darkness();
-        let lock_window = self.lock_window(output);
-        let Self {
-            backend,
-            programs,
-            space,
-            desk,
-            windows,
-            cards,
-            overlay,
-            cursor,
-            cursors,
-            drag_icon,
-            cover,
-            shade,
-            lock,
-            background,
-            ..
-        } = self;
-        let target = output.current_mode().map_or((1, 1).into(), |mode| mode.size);
+        let clear = scene.clear();
+        backend.draw(output, &mut |renderer| scene.elements(renderer), clear)
+    }
 
-        let mut elements = |renderer: &mut GlesRenderer| {
-            let mut elements = Vec::new();
-            if darkness > 0.0 {
-                elements.push(area_of_color(shade, target, Color32F::BLACK, darkness));
-            }
-            let hidden = lock.as_ref().is_some_and(|lock| lock.hides_pointer(at));
-            if area.to_f64().contains(at) && !hidden {
-                let at = at - area.loc.to_f64();
-                let pointer =
-                    Pointer { at, cursor, cursors: &mut *cursors, drag_icon: drag_icon.as_ref() };
-                elements.extend(pointer.elements(renderer, scale));
-            }
-            if level > 0.0 {
-                let whole = Rectangle::from_size(target);
-                if let Some(window) = &lock_window {
-                    let content = content(window, renderer, whole, scale, level);
-                    elements.extend(content.map(Element::Bar));
-                }
-                let blurred = background.blurred(output, target, scale, level);
-                // Text on the picture is readable only with a color between them.
-                let color = if blurred.is_some() { colors.veil } else { colors.desktop };
-                elements.push(area_of_color(
-                    cover,
-                    target,
-                    paint(color.with_opacity(1.0)),
-                    level * color.opacity,
-                ));
-                elements.extend(blurred.map(Element::from));
-            }
-            // A locked session is not only below the lock screen. It is not drawn at all.
-            let visible = level < 1.0;
-            for window in space.elements_for_output(output).rev().filter(|_| visible) {
-                if lock.as_ref().is_some_and(|lock| lock.has(window)) {
-                    continue;
-                }
-                let Some(location) = space.element_location(window) else {
-                    continue;
-                };
-                let at = (location - area.loc).to_f64().to_physical(scale).to_i32_round::<i32>();
-                let size = window.geometry().size.to_f64().to_physical(scale).to_i32_round();
-                let frame = Rectangle::new(at, size);
-                elements.extend(menus(window, renderer, at, scale));
-                let content = content(window, renderer, frame, scale, 1.0);
-
-                let opened = windows.iter_mut().find(|(_, opened)| opened.window == *window);
-                let card = cards.iter_mut().find(|card| card.window == *window);
-                let above = overlay.as_mut().filter(|overlay| overlay.window() == Some(window));
-                let edge = opened
-                    .map(|(id, opened)| (&mut opened.edge, line_color(desk, *id, &colors)))
-                    .or_else(|| card.map(|card| (&mut card.edge, colors.line)))
-                    .or_else(|| above.map(|overlay| (&mut overlay.edge, colors.line)));
-                let Some((edge, line)) = edge else {
-                    // The bar ends at the edges of the monitor.
-                    elements.extend(content.map(Element::Bar));
-                    continue;
-                };
-                let look = look(line, &colors, scale);
-                elements.extend(content.map(|part| {
-                    Element::Window(Rounded::new(programs, part, frame, look.radius, target))
-                }));
-                elements.push(Element::Edge(edge.element(programs, frame, look)));
-            }
-            if visible {
-                elements.extend(background.sharp(output, target, scale).map(Element::from));
-            }
-            elements
+    /// Returns the elements of a window alone, with its upper left corner at the start of the picture. The pointer has
+    /// its place in the window.
+    pub fn window_elements(
+        &mut self,
+        id: WindowId,
+        size: Size<i32, Physical>,
+        pointer: Option<Point<f64, Logical>>,
+    ) -> Vec<Element> {
+        let scale = self.settings.scale;
+        let Some(window) = self.windows.get(&id).map(|opened| &opened.window) else {
+            return Vec::new();
         };
-        backend.draw(output, &mut elements, paint(colors.desktop))
+        let renderer = self.backend.renderer();
+        let mut elements = Vec::new();
+        if let Some(at) = pointer {
+            let (cursor, cursors) = (&self.cursor, &mut self.cursors);
+            let pointer = Pointer { at, cursor, cursors, drag_icon: self.drag_icon.as_ref() };
+            elements.extend(pointer.elements(renderer, scale));
+        }
+        elements.extend(menus(window, renderer, Point::default(), scale));
+        let content = content(window, renderer, Rectangle::from_size(size), scale, 1.0);
+        elements.extend(content.map(Element::Bar));
+        elements
+    }
+
+    /// Returns the elements of the cursor alone, with its upper left corner at the start of the picture, and the place
+    /// to which it points.
+    pub fn cursor_elements(&mut self) -> (Vec<Element>, Point<i32, Physical>) {
+        let scale = self.settings.scale;
+        let hotspot = hotspot(&self.cursor, &mut self.cursors, scale);
+        let (cursor, cursors) = (&self.cursor, &mut self.cursors);
+        let pointer = Pointer { at: hotspot, cursor, cursors, drag_icon: None };
+        let elements = pointer.elements(self.backend.renderer(), scale);
+        (elements, hotspot.to_physical(scale).to_i32_round())
     }
 
     pub fn send_frame_callbacks(&self, output: &Output) {
@@ -272,11 +382,17 @@ impl Jamb {
         let shown = |_: &WlSurface, _: &_| Some(output.clone());
         let covered = self.lock_level() >= 1.0;
         for window in self.space.elements_for_output(output) {
-            // An app that nobody sees does not need to draw.
+            // An app without a visible or shared window does not need to draw.
             if covered && !self.lock.as_ref().is_some_and(|lock| lock.has(window)) {
                 continue;
             }
             window.send_frame(output, time, None, shown);
+        }
+        // An app stops to draw a window that is not on a screen, but a shared one has to continue.
+        for window in self.captured_windows().filter(|_| !covered) {
+            if self.space.element_location(window).is_none() {
+                window.send_frame(output, time, None, shown);
+            }
         }
         // The first frame of a window comes before its first place on the screen.
         for window in &self.unopened {

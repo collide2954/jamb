@@ -23,6 +23,7 @@ use smithay::wayland::shell::xdg::{
 };
 use smithay::{delegate_xdg_decoration, delegate_xdg_shell};
 
+use crate::capture::Source;
 use crate::frame::Edge;
 use crate::overlay::Overlay;
 use crate::state::{Client, Jamb, Opened, Resize};
@@ -138,6 +139,7 @@ impl Jamb {
                 app_id: opened.map_or_else(String::new, |opened| app_id(&opened.window)),
                 hidden: window.hidden,
                 focused: focused == Some(window.id),
+                handle: opened.map_or_else(String::new, |opened| opened.handle.identifier()),
             }
         });
         let state = State {
@@ -151,6 +153,7 @@ impl Jamb {
             level: self.levels.shown,
             locked: self.is_locked(),
             caps_lock: self.keyboard.modifier_state().caps_lock,
+            sharing: self.captures.sharing(),
         };
         self.control.report(state);
     }
@@ -223,7 +226,8 @@ impl Jamb {
         let id = self.next_id;
         self.next_id += 1;
         self.desk.open(id, (size.w, size.h));
-        self.windows.insert(id, Opened { window, edge: Edge::default(), resize: None });
+        let handle = self.captures.windows.new_toplevel::<Self>(title(&window), app_id(&window));
+        self.windows.insert(id, Opened { window, handle, edge: Edge::default(), resize: None });
         self.arrange();
     }
 
@@ -404,7 +408,9 @@ impl XdgShellHandler for Jamb {
             self.desk.close(id);
             if let Some(opened) = self.windows.remove(&id) {
                 self.space.unmap_elem(&opened.window);
+                self.captures.windows.remove_toplevel(&opened.handle);
             }
+            self.forget_source(&Source::Window(id));
         }
         self.arrange();
     }
@@ -414,11 +420,13 @@ impl XdgShellHandler for Jamb {
             self.arrange_bars();
         } else {
             self.place_lock();
+            self.name_window(&surface);
             self.report();
         }
     }
 
-    fn app_id_changed(&mut self, _surface: ToplevelSurface) {
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        self.name_window(&surface);
         self.report();
     }
 
@@ -526,6 +534,16 @@ impl XdgShellHandler for Jamb {
 }
 
 impl Jamb {
+    /// Reports the present names of a window to the components that capture windows.
+    fn name_window(&self, surface: &ToplevelSurface) {
+        let opened = self.id_of(surface.wl_surface()).and_then(|id| self.windows.get(&id));
+        if let Some(opened) = opened {
+            opened.handle.send_title(&title(&opened.window));
+            opened.handle.send_app_id(&app_id(&opened.window));
+            opened.handle.send_done();
+        }
+    }
+
     fn set_maximized(&mut self, surface: &ToplevelSurface, maximized: bool) {
         if let Some(id) = self.id_of(surface.wl_surface()) {
             self.desk.set_place(id, maximized.then_some(Place::Maximized));

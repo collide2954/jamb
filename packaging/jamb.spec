@@ -20,12 +20,15 @@ Source1:        jamb-%{version}-vendor.tar.zst
 ExclusiveArch:  x86_64
 
 BuildRequires:  cargo-rpm-macros >= 26
+# The bindings of PipeWire come from its headers.
+BuildRequires:  clang-devel
 BuildRequires:  gcc
 BuildRequires:  pam-devel
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  pkgconfig(egl)
 BuildRequires:  pkgconfig(gbm)
 BuildRequires:  pkgconfig(libinput)
+BuildRequires:  pkgconfig(libpipewire-0.3)
 BuildRequires:  pkgconfig(libseat)
 BuildRequires:  pkgconfig(libudev)
 BuildRequires:  pkgconfig(wayland-server)
@@ -36,6 +39,7 @@ Requires:       jamb-compositor = %{version}-%{release}
 Requires:       jamb-launcher = %{version}-%{release}
 Requires:       jamb-lock = %{version}-%{release}
 Requires:       jamb-notifications = %{version}-%{release}
+Requires:       jamb-portal = %{version}-%{release}
 Requires:       dbus-tools
 Recommends:     ptyxis
 Recommends:     xdg-desktop-portal-gtk
@@ -91,6 +95,16 @@ The notifications of the apps appear as cards, and then in a list below the
 clock. The list also shows the month. Another card shows the volume or the
 brightness after a key.
 
+%package portal
+Summary:        Screen sharing of Jamb
+Requires:       adwaita-sans-fonts
+Requires:       pipewire
+Requires:       xdg-desktop-portal
+
+%description portal
+An app that wants to share a screen or a window gets it only after a question to
+the user. The pictures go to the app through PipeWire.
+
 %prep
 %autosetup -a1
 %cargo_prep -v vendor
@@ -110,10 +124,13 @@ install -Dpm 0755 target/rpm/jamb-launcher %{buildroot}%{_libexecdir}/jamb-launc
 install -Dpm 0755 target/rpm/jamb-lock %{buildroot}%{_libexecdir}/jamb-lock
 install -Dpm 0644 data/jamb-lock.pam %{buildroot}%{_prefix}/lib/pam.d/jamb-lock
 install -Dpm 0755 target/rpm/jamb-notifications %{buildroot}%{_libexecdir}/jamb-notifications
+install -Dpm 0755 target/rpm/jamb-portal %{buildroot}%{_libexecdir}/jamb-portal
 install -Dpm 0755 data/jamb-session %{buildroot}%{_bindir}/jamb-session
 install -Dpm 0644 data/jamb.desktop -t %{buildroot}%{_datadir}/wayland-sessions
-install -Dpm 0644 data/jamb.target data/jamb-bar.service data/jamb-notifications.service -t %{buildroot}%{_userunitdir}
+install -Dpm 0644 data/jamb.target data/jamb-bar.service data/jamb-notifications.service data/jamb-portal.service -t %{buildroot}%{_userunitdir}
 install -Dpm 0644 data/jamb-portals.conf -t %{buildroot}%{_datadir}/xdg-desktop-portal
+install -Dpm 0644 data/jamb.portal -t %{buildroot}%{_datadir}/xdg-desktop-portal/portals
+install -Dpm 0644 data/org.freedesktop.impl.portal.desktop.jamb.service -t %{buildroot}%{_datadir}/dbus-1/services
 
 %check
 # The tests of the code run in CI before this build.
@@ -124,6 +141,7 @@ nm --demangle %{buildroot}%{_libexecdir}/jamb-bar | grep -q ' jamb_bar::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-launcher | grep -q ' jamb_launcher::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-lock | grep -q ' jamb_lock::main$'
 nm --demangle %{buildroot}%{_libexecdir}/jamb-notifications | grep -q ' jamb_notifications::main$'
+nm --demangle %{buildroot}%{_libexecdir}/jamb-portal | grep -q ' jamb_portal::main$'
 
 %files
 %license LICENSE
@@ -171,6 +189,17 @@ nm --demangle %{buildroot}%{_libexecdir}/jamb-notifications | grep -q ' jamb_not
 %license LICENSE.lucide
 %{_libexecdir}/jamb-notifications
 %{_userunitdir}/jamb-notifications.service
+
+%files portal
+%license LICENSE
+%license LICENSE.dependencies
+%license cargo-vendor.txt
+%license LICENSE.iced
+%license LICENSE.lucide
+%{_libexecdir}/jamb-portal
+%{_userunitdir}/jamb-portal.service
+%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.jamb.service
+%{_datadir}/xdg-desktop-portal/portals/jamb.portal
 
 %changelog
 * Sun Dec 27 2026 collide2954 <collide2954@users.noreply.github.com> - 2026.12.0-1

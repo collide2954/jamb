@@ -1,0 +1,13 @@
+[Unit]
+Description=Screen sharing of Jamb
+PartOf=jamb.target
+After=graphical-session-pre.target
+ConditionEnvironment=JAMB_COMPONENTS_DISPLAY
+
+[Service]
+# The session bus starts the program at the first request of an app.
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.jamb
+# The components have a Wayland socket of their own.
+ExecStart=/usr/bin/env WAYLAND_DISPLAY=${JAMB_COMPONENTS_DISPLAY} /usr/libexec/jamb-portal
+Slice=session.slice

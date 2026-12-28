@@ -1,8 +1,7 @@
 //! The rows of the lists and the filter, without any widgets.
 
+use jamb_apps::App;
 use jamb_control::{Action, Command, State, Window};
-
-use crate::apps::App;
 
 /// The highest number of rows on the screen.
 pub const ROWS: usize = 12;
@@ -222,6 +221,7 @@ mod tests {
             app_id: app_id.into(),
             hidden: id == 3,
             focused: id == 1,
+            handle: String::new(),
         }
     }
 

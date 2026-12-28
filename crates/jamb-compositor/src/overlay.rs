@@ -3,7 +3,7 @@
 use std::mem;
 use std::time::{Duration, Instant};
 
-use jamb_control::{BAR_HEIGHT, OpenPanel, PANEL};
+use jamb_control::{BAR_HEIGHT, OpenPanel, PANEL, SHARE};
 use jamb_desk::{GAP, LINE};
 use smithay::backend::input::KeyState;
 use smithay::desktop::{PopupUngrabStrategy, Window};
@@ -33,6 +33,8 @@ pub enum Kind {
     List(List),
     /// A panel of a component that always runs and reads the state.
     Panel(OpenPanel),
+    /// The question which screen or window an app can have. It opens without a request of the user.
+    Share,
 }
 
 impl Kind {
@@ -40,6 +42,7 @@ impl Kind {
         match self {
             Self::List(_) => LAUNCHER,
             Self::Panel(_) => PANEL,
+            Self::Share => SHARE,
         }
     }
 }
@@ -60,7 +63,7 @@ pub struct Overlay {
 impl Overlay {
     /// Returns true for the name of a window that can be an overlay.
     pub fn has_name(app_id: &str) -> bool {
-        matches!(app_id, LAUNCHER | PANEL)
+        matches!(app_id, LAUNCHER | PANEL | SHARE)
     }
 
     /// Returns the window as soon as it is on the screen.
@@ -71,7 +74,7 @@ impl Overlay {
     pub fn panel(&self) -> Option<&OpenPanel> {
         match &self.kind {
             Kind::Panel(panel) => Some(panel),
-            Kind::List(_) => None,
+            Kind::List(_) | Kind::Share => None,
         }
     }
 
@@ -93,20 +96,7 @@ impl Jamb {
         {
             return;
         }
-        if self.menu.as_ref().is_some_and(|menu| !menu.has_ended()) {
-            self.end_grabs();
-        }
-        self.overlays += 1;
-        let number = self.overlays;
-        self.overlay = Some(Overlay {
-            number,
-            kind,
-            started: Instant::now(),
-            window: None,
-            edge: Edge::default(),
-            shown: false,
-            keys: Vec::new(),
-        });
+        let number = self.open_overlay(kind, None);
         let timer =
             self.events.insert_source(Timer::from_duration(PATIENCE), move |_, (), jamb| {
                 let late = |overlay: &&Overlay| overlay.number == number && !overlay.shown;
@@ -120,6 +110,23 @@ impl Jamb {
             tracing::error!("Could not start a timer: {error}");
         }
         self.report();
+    }
+
+    fn open_overlay(&mut self, kind: Kind, window: Option<Window>) -> u64 {
+        if self.menu.as_ref().is_some_and(|menu| !menu.has_ended()) {
+            self.end_grabs();
+        }
+        self.overlays += 1;
+        self.overlay = Some(Overlay {
+            number: self.overlays,
+            kind,
+            started: Instant::now(),
+            window,
+            edge: Edge::default(),
+            shown: false,
+            keys: Vec::new(),
+        });
+        self.overlays
     }
 
     /// Closes the menu of an app, and ends its grab or a drag.
@@ -164,7 +171,9 @@ impl Jamb {
 
     /// Keeps a key for a window that is about to appear.
     pub fn keep_key(&mut self, code: Keycode, state: KeyState, time: u32) -> bool {
-        let Some(overlay) = self.overlay.as_mut().filter(|overlay| !overlay.shown) else {
+        // The user does not expect the question about a share, and types for the window below it.
+        let waits = |overlay: &&mut Overlay| !overlay.shown && overlay.kind != Kind::Share;
+        let Some(overlay) = self.overlay.as_mut().filter(waits) else {
             return false;
         };
         overlay.keys.push((code, state, time));
@@ -174,11 +183,17 @@ impl Jamb {
     /// Takes a new window of a component that has the name of an overlay.
     pub fn adopt_overlay(&mut self, window: &Window, app_id: &str) {
         window.override_z_index(LAYER);
+        if app_id == SHARE && !self.is_locked() {
+            self.close_overlay();
+            self.open_overlay(Kind::Share, Some(window.clone()));
+            self.report();
+            return;
+        }
         match &mut self.overlay {
             Some(overlay) if overlay.window.is_none() && overlay.kind.app_id() == app_id => {
                 overlay.window = Some(window.clone());
             }
-            // The user has closed it before its window came.
+            // The user has closed it before its window came, or the session is locked.
             _ => {
                 if let Some(toplevel) = window.toplevel() {
                     toplevel.send_close();
@@ -221,7 +236,7 @@ impl Jamb {
         true
     }
 
-    /// Puts the window below the bar: the launcher in the middle, and a panel at the right.
+    /// Moves the window below the bar. A panel is at the right, and the others are in the middle.
     pub fn place_overlay(&mut self) {
         let Some(overlay) = &self.overlay else {
             return;
@@ -240,7 +255,7 @@ impl Jamb {
         };
         let width = window.geometry().size.w;
         let x = match overlay.kind {
-            Kind::List(_) => area.x + (area.w - width) / 2,
+            Kind::List(_) | Kind::Share => area.x + (area.w - width) / 2,
             Kind::Panel(_) => area.right() - GAP - LINE - width,
         };
         self.space.map_element(window, (x, area.y + BAR_HEIGHT + GAP + LINE), false);

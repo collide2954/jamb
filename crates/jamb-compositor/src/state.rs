@@ -25,6 +25,7 @@ use smithay::utils::{Clock, Logical, Monotonic, Point, SERIAL_COUNTER};
 use smithay::wayland::compositor::{CompositorClientState, CompositorState};
 use smithay::wayland::cursor_shape::CursorShapeManagerState;
 use smithay::wayland::dmabuf::DmabufState;
+use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
 use smithay::wayland::fractional_scale::FractionalScaleManagerState;
 use smithay::wayland::idle_inhibit::IdleInhibitManagerState;
 use smithay::wayland::output::OutputManagerState;
@@ -40,6 +41,7 @@ use smithay::wayland::xdg_activation::XdgActivationState;
 
 use crate::backend::{Backend, Kind};
 use crate::background::Background;
+use crate::capture::{Captures, Source};
 use crate::cards::Card;
 use crate::control::Control;
 use crate::cursor::Cursors;
@@ -89,6 +91,7 @@ pub struct Jamb {
     pub idle: Idle,
     pub levels: Levels,
     pub background: Background,
+    pub captures: Captures,
     /// The identity of the area that covers a locked session.
     pub cover: Id,
     /// The identity of the dark layer over a dimmed screen.
@@ -113,6 +116,8 @@ pub struct Jamb {
 #[derive(Debug)]
 pub struct Opened {
     pub window: Window,
+    /// The name of the window for the components that capture it.
+    pub handle: ForeignToplevelHandle,
     pub edge: Edge,
     /// The size and the edges of a resize that the app has not finished.
     pub resize: Option<Resize>,
@@ -215,6 +220,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
 
     let background = Background::new(&events.handle(), settings.picture.clone());
     let levels = Levels::new(&events.handle())?;
+    let captures = Captures::new(&handle);
 
     let mut jamb = Jamb {
         display: handle,
@@ -243,6 +249,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         idle: Idle::new(),
         levels,
         background,
+        captures,
         cover: Id::new(),
         shade: Id::new(),
         locks: 0,
@@ -377,6 +384,7 @@ impl Jamb {
         self.frames.retain(|(other, _)| other != output);
         self.space.unmap_output(output);
         self.background.forget(output);
+        self.forget_source(&Source::Screen(output.clone()));
         self.desk.disconnect(&output.name());
         self.bars.retain(|bar| {
             let shown = shell::title(bar) != output.name();
@@ -434,6 +442,7 @@ impl Jamb {
         };
         self.set_frame(output, Frame::Waiting { again });
         self.note_locked_frame(output);
+        self.capture(output);
         self.send_frame_callbacks(output);
         if !waits_for_screen {
             let refresh = output.current_mode().map_or(60_000, |mode| mode.refresh.max(1_000));

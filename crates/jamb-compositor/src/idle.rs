@@ -196,7 +196,7 @@ impl Jamb {
     }
 
     /// Does what is due, and starts the timer for the rest.
-    fn plan_idle(&mut self) {
+    pub fn plan_idle(&mut self) {
         if self.backend.is_window() {
             // The outer desktop does this.
             return;
@@ -205,7 +205,9 @@ impl Jamb {
             self.events.remove(timer);
         }
         self.idle.surfaces.retain(Resource::is_alive);
-        let kept = self.idle.kept_by_system || self.idle.kept_by_app;
+        // The other side of a call can still watch, even without input here.
+        let kept =
+            self.idle.kept_by_system || self.idle.kept_by_app || self.captures.sharing().is_some();
         if !self.is_locked() && (kept || self.shows_keeper()) {
             // The time starts again when the last program lets the screen dim.
             self.idle.since = Instant::now();

@@ -18,7 +18,9 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::window::settings::PlatformSpecific;
 use iced::{Element, Event, Size, Task, Theme, event, theme, window};
-use jamb_control::{CARD, Command, LEVEL, Level, OpenPanel, PANEL, Panel, Sender, State, Unread};
+use jamb_control::{
+    CARD, Command, LEVEL, Level, OpenPanel, PANEL, Panel, Sender, Sharing, State, Unread,
+};
 use jamb_look::{Colors, colors};
 use jamb_widgets::clock::now;
 use jamb_widgets::{level, paint};
@@ -40,6 +42,8 @@ struct Notifications {
     store: Store,
     now: DateTime,
     cards: Vec<Card>,
+    /// A program sees a screen, so no card opens.
+    quiet: bool,
     list: Option<List>,
     /// The window with a level.
     level: Option<(window::Id, Level)>,
@@ -172,6 +176,7 @@ impl Notifications {
             store: Store::default(),
             now: now(),
             cards: Vec::new(),
+            quiet: false,
             list: None,
             level: None,
             timers: 0,
@@ -210,7 +215,7 @@ impl Notifications {
         match message {
             Message::State(state) => {
                 self.state = state;
-                Task::batch([self.follow_level(), self.follow_panel()])
+                Task::batch([self.follow_level(), self.follow_panel(), self.follow_sharing()])
             }
             Message::End => iced::exit(),
             Message::Call(Call::Add { id, request }) => {
@@ -402,6 +407,17 @@ impl Notifications {
         Task::batch(close.into_iter().chain(open).chain([windows]))
     }
 
+    /// Hides the cards while a program sees a screen. A shared window never shows a card.
+    fn follow_sharing(&mut self) -> Task<Message> {
+        let quiet = self.state.sharing == Some(Sharing::Screen);
+        if quiet == self.quiet {
+            return Task::none();
+        }
+        self.quiet = quiet;
+        let signals = self.store.set_quiet(quiet);
+        self.follow_store(signals)
+    }
+
     /// Shows the level that a key has changed. The lock screen does this itself.
     fn follow_level(&mut self) -> Task<Message> {
         let level = self.state.level.filter(|_| !self.state.locked);
@@ -503,6 +519,7 @@ mod tests {
             app_id: app_id.into(),
             hidden: false,
             focused: false,
+            handle: String::new(),
         };
         let state = State {
             windows: vec![window(1, "signal"), window(2, "signal"), window(3, "")],

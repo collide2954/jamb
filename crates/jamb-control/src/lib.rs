@@ -27,6 +27,9 @@ pub enum Scheme {
 /// The app ID of the window of a panel.
 pub const PANEL: &str = "jamb-panel";
 
+/// The app ID of the window in which the user chooses a screen or a window for an app.
+pub const SHARE: &str = "jamb-share";
+
 /// The app ID of a card with a notification.
 pub const CARD: &str = "jamb-card";
 
@@ -71,6 +74,17 @@ pub struct State {
     pub level: Option<Level>,
     pub locked: bool,
     pub caps_lock: bool,
+    /// The pictures that other programs receive.
+    pub sharing: Option<Sharing>,
+}
+
+/// The most that any program sees of the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sharing {
+    /// One window or more, without anything above them.
+    Windows,
+    Screen,
 }
 
 /// The volume of the sound or of the microphone, or the brightness of the screen.
@@ -115,6 +129,8 @@ pub struct Window {
     pub app_id: String,
     pub hidden: bool,
     pub focused: bool,
+    /// The name of the window in the protocol `ext-foreign-toplevel-list`, or nothing before its first frame.
+    pub handle: String,
 }
 
 /// An action of the desktop with its present shortcuts.
@@ -160,6 +176,8 @@ pub enum Command {
     Unread {
         apps: Vec<Unread>,
     },
+    /// Ends each share of a screen or a window.
+    StopSharing,
     /// Presses or releases a key by its Linux input code. Only the headless compositor accepts it.
     Key {
         code: u32,
@@ -247,6 +265,7 @@ mod tests {
                 app_id: "org.example.App".into(),
                 hidden: false,
                 focused: true,
+                handle: "f3a9".into(),
             }],
             recent: vec![7],
             actions: vec![Action {
@@ -259,6 +278,7 @@ mod tests {
             level: Some(Level { of: Device::Sound, percent: 45, muted: false }),
             locked: false,
             caps_lock: false,
+            sharing: Some(Sharing::Screen),
         }
     }
 

@@ -159,6 +159,7 @@ impl Jamb {
                 self.unread = apps;
                 self.report();
             }
+            Command::StopSharing => self.stop_sharing(),
             Command::Key { code, pressed } => {
                 let state = if pressed { KeyState::Pressed } else { KeyState::Released };
                 self.key(Keycode::new(code + 8), state, time);

@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_seat, wl_shm, wl_shm_pool,
+    wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1;
@@ -34,6 +35,10 @@ pub enum Event {
     Menu,
     Key(u32, bool),
     Button(u32, bool),
+    /// The compositor wants the next frame.
+    Frame,
+    /// The pointer has entered the window, and shows the cursor of the app.
+    Cursor,
 }
 
 #[derive(Default)]
@@ -62,6 +67,12 @@ struct Menu {
 
 const MENU_SIZE: (i32, i32) = (100, 80);
 
+/// The width and the height of the image of the cursor.
+const CURSOR_SIZE: i32 = 16;
+
+/// The distance from the corner of the image to the place at which the cursor points.
+pub const HOTSPOT: i32 = 4;
+
 /// The start of the name of each file with the content of a window.
 pub const WINDOW_FILE: &str = "jamb-test-window-";
 
@@ -76,6 +87,8 @@ struct Inner {
     /// The serial of the last pressed button.
     serial: u32,
     color: Color,
+    /// The color of the cursor over the window, or nothing for the cursor of the theme.
+    cursor: Option<Color>,
     /// The color of a border outside the frame of the window, as the shadow of a GTK app.
     shadow: Option<Color>,
     size: (i32, i32),
@@ -141,6 +154,7 @@ impl App {
             menu: None,
             serial: 0,
             color,
+            cursor: None,
             shadow,
             size,
             requested: (0, 0),
@@ -168,6 +182,21 @@ impl App {
         let manager = self.inner.globals.idle.as_ref().unwrap();
         manager.create_inhibitor(self.inner.surface.as_ref().unwrap(), &self.queue.handle(), ());
         self.queue.roundtrip(&mut self.inner).unwrap();
+    }
+
+    /// Shows a square of this color as the cursor, as soon as the pointer enters the window.
+    pub fn show_cursor(&mut self, color: Color) {
+        self.inner.cursor = Some(color);
+        self.wait(|event| *event == Event::Cursor);
+    }
+
+    /// Draws the window again in another color, and requests the time of the next frame.
+    pub fn paint(&mut self, color: Color) {
+        self.inner.color = color;
+        let surface = self.inner.surface.clone().unwrap();
+        surface.frame(&self.queue.handle(), ());
+        self.inner.draw(&surface, self.inner.size, |_, _| color, &self.queue.handle());
+        self.connection.flush().unwrap();
     }
 
     /// Checks that the compositor has not ended the connection.
@@ -390,19 +419,44 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Inner {
 impl Dispatch<wl_pointer::WlPointer, ()> for Inner {
     fn event(
         inner: &mut Self,
-        _: &wl_pointer::WlPointer,
+        pointer: &wl_pointer::WlPointer,
         event: wl_pointer::Event,
+        (): &(),
+        _: &Connection,
+        handle: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Button { serial, button, state, .. } => {
+                let pressed = state == WEnum::Value(wl_pointer::ButtonState::Pressed);
+                if pressed {
+                    inner.serial = serial;
+                }
+                inner.events.push(Event::Button(button, pressed));
+            }
+            wl_pointer::Event::Enter { serial, .. } => {
+                if let Some(color) = inner.cursor {
+                    let compositor = inner.globals.compositor.as_ref().unwrap();
+                    let surface = compositor.create_surface(handle, ());
+                    pointer.set_cursor(serial, Some(&surface), HOTSPOT, HOTSPOT);
+                    inner.draw(&surface, (CURSOR_SIZE, CURSOR_SIZE), |_, _| color, handle);
+                    inner.events.push(Event::Cursor);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for Inner {
+    fn event(
+        inner: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
         (): &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_pointer::Event::Button { serial, button, state, .. } = event {
-            let pressed = state == WEnum::Value(wl_pointer::ButtonState::Pressed);
-            if pressed {
-                inner.serial = serial;
-            }
-            inner.events.push(Event::Button(button, pressed));
-        }
+        inner.events.push(Event::Frame);
     }
 }
 
