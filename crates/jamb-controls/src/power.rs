@@ -91,43 +91,6 @@ fn duration(time: Duration) -> String {
     }
 }
 
-/// The question before an action that closes all apps.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Question {
-    pub end: End,
-    /// The keys are on the button that runs the action.
-    pub is_on_button: bool,
-    /// The user has moved between the buttons with a key.
-    pub shows_ring: bool,
-}
-
-impl Question {
-    pub const fn new(end: End) -> Self {
-        Self { end, is_on_button: false, shows_ring: false }
-    }
-
-    pub const fn step(&mut self) {
-        self.is_on_button = !self.is_on_button;
-        self.shows_ring = true;
-    }
-
-    pub const fn heading(&self) -> &'static str {
-        match self.end {
-            End::LogOut => "Log out?",
-            End::Restart => "Restart the computer?",
-            End::PowerOff => "Power off the computer?",
-        }
-    }
-
-    pub const fn button(&self) -> &'static str {
-        match self.end {
-            End::LogOut => "Log out",
-            End::Restart => "Restart",
-            End::PowerOff => "Power off",
-        }
-    }
-}
-
 /// Returns what the end of the session means for the open windows.
 pub fn consequence(windows: usize) -> String {
     match windows {
@@ -210,15 +173,5 @@ mod tests {
         {
             assert_eq!(duration(Duration::from_secs(seconds)), expected);
         }
-    }
-
-    #[test]
-    fn a_question_starts_on_cancel() {
-        let mut question = Question::new(End::Restart);
-        assert!(!question.is_on_button);
-        question.step();
-        assert!(question.is_on_button && question.shows_ring);
-        question.step();
-        assert!(!question.is_on_button);
     }
 }

@@ -1,9 +1,11 @@
 //! The panels of Jamb below the icons of the bar. The compositor starts this program with the name of a panel, and it ends
 //! with the panel.
 
+mod bluetooth;
 mod change;
 mod network;
 mod power;
+mod question;
 mod row;
 mod sound;
 mod view;
@@ -11,7 +13,7 @@ mod view;
 use std::pin::Pin;
 use std::sync::mpsc::{Sender as Changes, channel};
 use std::time::Duration;
-use std::{env, thread};
+use std::{env, mem, thread};
 
 use anyhow::{Context, Result};
 use futures::channel::mpsc::{self, UnboundedSender};
@@ -26,14 +28,16 @@ use jamb_control::{Command, Panel, Scheme, Sender, State};
 use jamb_look::{Colors, PANEL_WIDTH, colors};
 use jamb_sound::Sound;
 use jamb_status::battery::{self, Battery};
+use jamb_status::bluetooth::{Bluetooth, Device};
 use jamb_status::light;
 use jamb_status::networks::{self, Networks};
+use jamb_status::pair::{self, Request};
 use jamb_status::power::Power;
 use jamb_widgets::paint;
 
 use crate::change::{Change, Report};
-use crate::network::{Field, Outcome, Step};
-use crate::power::Question;
+use crate::network::{Field, Outcome};
+use crate::question::{About, Question};
 use crate::row::{End, Row, Shape, Target};
 
 /// The time in which the services answer before the window appears. A later answer changes the open window.
@@ -54,6 +58,8 @@ struct Controls {
     facts: power::Facts,
     networks: Option<Networks>,
     field: Option<Field>,
+    bluetooth: Option<Bluetooth>,
+    work: bluetooth::Work,
     rows: Vec<Row>,
     /// The levels that the user has just changed. The services report them a moment later.
     held: Vec<(Target, u8)>,
@@ -73,12 +79,19 @@ enum Message {
     Battery(Option<Battery>),
     Power(Power),
     Networks(Networks),
+    Bluetooth(Bluetooth),
     Report(Report),
     /// A change of the network has ended.
     Outcome(Outcome),
+    /// A change of Bluetooth has ended.
+    Linked(bluetooth::Outcome),
+    /// A new device has a question.
+    Pairing(Box<Device>, Request),
     Press(Press),
     /// The user has clicked a row.
     Click(Target),
+    /// The user wants to remove the network or the device of a row.
+    Remove(Target),
     Level(Target, u8),
     Scroll(f32),
     Cancel,
@@ -96,6 +109,7 @@ enum Press {
     Side(isize),
     Tab,
     Accept,
+    Delete,
     Close,
 }
 
@@ -157,6 +171,7 @@ fn sources(panel: Panel) -> Messages {
     match panel {
         Panel::Clock => stream::empty().boxed(),
         Panel::Network => networks::watch().map(Message::Networks).boxed(),
+        Panel::Bluetooth => jamb_status::bluetooth::watch().map(Message::Bluetooth).boxed(),
         Panel::Sound => jamb_sound::watch().map(Message::Sound).boxed(),
         Panel::Power => {
             let power = jamb_status::power::watch().map(Message::Power);
@@ -181,6 +196,7 @@ fn shortcut(event: Event, status: event::Status, _window: window::Id) -> Option<
         Key::Named(Named::ArrowLeft) => Press::Side(-1),
         Key::Named(Named::Tab) => Press::Tab,
         Key::Named(Named::Enter | Named::Space) => Press::Accept,
+        Key::Named(Named::Delete) => Press::Delete,
         Key::Named(Named::Escape) => Press::Close,
         Key::Character("n") if modifiers.control() => Press::Step(1),
         Key::Character("p") if modifiers.control() => Press::Step(-1),
@@ -216,6 +232,8 @@ impl Controls {
             facts: power::Facts::default(),
             networks: None,
             field: None,
+            bluetooth: None,
+            work: bluetooth::Work::default(),
             rows: Vec::new(),
             held: Vec::new(),
             selected: None,
@@ -247,6 +265,7 @@ impl Controls {
         match self.panel {
             Panel::Clock => true,
             Panel::Network => self.networks.is_some(),
+            Panel::Bluetooth => self.bluetooth.is_some(),
             Panel::Sound => self.sound.is_some(),
             Panel::Power => self.facts.power.is_some() && self.facts.battery.is_some(),
         }
@@ -256,6 +275,7 @@ impl Controls {
         match self.panel {
             Panel::Clock => "Notifications",
             Panel::Network => "Network",
+            Panel::Bluetooth => "Bluetooth",
             Panel::Sound => "Sound",
             Panel::Power => "Power",
         }
@@ -274,7 +294,7 @@ impl Controls {
     fn size(&self) -> Size {
         let error = self.error.as_deref().map_or(0.0, view::error_height);
         let content = match &self.question {
-            Some(_) => view::question_height(&power::consequence(self.state.windows.len())),
+            Some(question) => view::question_height(question, self.state.windows.len()),
             None => view::rows_height(&self.rows),
         };
         Size::new(PANEL_WIDTH, content + error)
@@ -308,11 +328,23 @@ impl Controls {
             Message::Battery(battery) => self.facts.battery = battery,
             Message::Power(power) => self.facts.power = Some(power),
             Message::Networks(mut networks) => {
-                if let Some(old) = &self.networks {
-                    network::keep_order(old, &mut networks);
+                if let Some(old) = self.networks.take().and_then(|networks| networks.wifi)
+                    && let Some(wifi) = &mut networks.wifi
+                {
+                    let points = mem::take(&mut wifi.points);
+                    wifi.points = row::keep_places(&old.points, points, |point| point.id);
                 }
                 self.networks = Some(networks);
             }
+            Message::Bluetooth(mut bluetooth) => {
+                if let Some(old) = &self.bluetooth {
+                    let devices = mem::take(&mut bluetooth.devices);
+                    bluetooth.devices = row::keep_places(&old.devices, devices, |device| device.id);
+                }
+                self.bluetooth = Some(bluetooth);
+            }
+            Message::Linked(outcome) => self.end_link(outcome),
+            Message::Pairing(device, request) => self.answer(device, request),
             Message::Report(Report::Failed(error)) => self.error = Some(error),
             Message::Report(Report::Settled) => {
                 self.held.clear();
@@ -334,12 +366,13 @@ impl Controls {
                 self.read_rows();
                 return task;
             }
+            Message::Remove(target) => self.ask_removal(target),
             Message::Level(target, percent) => {
                 self.selected = None;
                 self.set_level(target, percent);
             }
             Message::Scroll(offset) => self.offset = offset,
-            Message::Cancel => self.question = None,
+            Message::Cancel => self.cancel(),
             Message::Confirm => return self.confirm(),
             Message::Password(password) => {
                 if let Some(field) = &mut self.field {
@@ -364,6 +397,7 @@ impl Controls {
         self.rows = match self.panel {
             Panel::Clock => Vec::new(),
             Panel::Network => network::rows(self.networks.as_ref(), self.field.as_ref()),
+            Panel::Bluetooth => bluetooth::rows(self.bluetooth.as_ref(), &self.work),
             Panel::Sound => sound::rows(self.sound.as_ref()),
             Panel::Power => power::rows(&self.facts, &self.state),
         };
@@ -380,7 +414,8 @@ impl Controls {
             match press {
                 Press::Step(_) | Press::Side(_) | Press::Tab => question.step(),
                 Press::Accept if question.is_on_button => return self.confirm(),
-                Press::Accept | Press::Close => self.question = None,
+                Press::Accept | Press::Close => self.cancel(),
+                Press::Delete => {}
             }
             return Task::none();
         }
@@ -397,6 +432,11 @@ impl Controls {
             Press::Accept => {
                 if let Some(target) = self.selected {
                     return self.run(target);
+                }
+            }
+            Press::Delete => {
+                if let Some(target) = self.selected {
+                    self.ask_removal(target);
                 }
             }
             // The first Escape closes only the field.
@@ -482,112 +522,70 @@ impl Controls {
             }
             Target::Lock => return self.send(&Command::Run { action: "lock".into() }),
             Target::Suspend => self.change(Change::Suspend),
-            Target::End(end) => self.question = Some(Question::new(end)),
+            Target::End(end) => self.question = Some(Question::new(About::End(end))),
             Target::Page
             | Target::Wifi
             | Target::Point(_)
             | Target::Cable(_)
             | Target::Tunnel(_) => return self.run_network(target),
+            Target::Bluetooth | Target::Peer(_) | Target::Search => self.run_bluetooth(target),
         }
         Task::none()
-    }
-
-    fn has_open_field(&self) -> bool {
-        self.field.as_ref().is_some_and(|field| !field.waits)
-    }
-
-    fn run_network(&mut self, target: Target) -> Task<Message> {
-        let Some(networks) = &self.networks else {
-            return Task::none();
-        };
-        let step = network::step(networks, target);
-        let open = self.field.take_if(|field| !field.waits);
-        match step {
-            Step::Run(change) => self.change_network(change),
-            // Another click on the same row closes the field.
-            Step::Ask(id) if open.is_some_and(|field| field.id == id) => {}
-            Step::Ask(id) => return self.ask(Field { id, ..Field::default() }),
-            Step::Refuse(reason) => self.error = Some(reason.into()),
-            Step::Browse(page) => {
-                let program = vec!["xdg-open".into(), page];
-                return self.send(&Command::Start { app: "network-login".into(), program });
-            }
-            Step::Nothing => {}
-        }
-        Task::none()
-    }
-
-    /// Opens the password field, and moves it into the visible part.
-    fn ask(&mut self, field: Field) -> Task<Message> {
-        self.field = Some(field);
-        self.read_rows();
-        self.offset = row::reveal_field(&self.rows, self.offset);
-        let offset = AbsoluteOffset { x: 0.0, y: self.offset };
-        Task::batch([operation::focus(view::FIELD), operation::scroll_to(view::ROWS, offset)])
-    }
-
-    /// Runs a change in a thread of its own, because it can take a minute and the user can end it before.
-    fn change_network(&self, change: network::Change) {
-        let reports = self.reports.clone();
-        thread::spawn(move || {
-            let _ = reports.unbounded_send(Message::Outcome(change.apply()));
-        });
-    }
-
-    /// Connects with the password in the field.
-    fn join(&mut self) {
-        self.error = None;
-        let (Some(networks), Some(field)) = (&self.networks, &mut self.field) else {
-            return;
-        };
-        let Some(point) = network::point(networks, field.id) else {
-            self.error = Some("The network is out of range".into());
-            return;
-        };
-        field.problem = network::problem(point.security, &field.password).map(Into::into);
-        if field.problem.is_none() {
-            field.waits = true;
-            let change =
-                network::Change::Wifi(Box::new(point.clone()), Some(field.password.clone()));
-            self.change_network(change);
-        }
-    }
-
-    fn end_change(&mut self, outcome: Outcome) -> Task<Message> {
-        let waiting = self.field.take_if(|field| field.waits && Some(field.id) == outcome.network);
-        let Some(failure) = outcome.failure else {
-            return Task::none();
-        };
-        match outcome.network {
-            // A field of another network is open.
-            Some(id) if failure.needs_password && self.field.is_none() => {
-                let field = waiting.unwrap_or_default();
-                self.ask(Field { id, problem: Some(failure.text), waits: false, ..field })
-            }
-            _ => {
-                self.error = Some(format!("{}: {}", outcome.name, failure.text));
-                Task::none()
-            }
-        }
     }
 
     fn confirm(&mut self) -> Task<Message> {
         let Some(question) = self.question.take() else {
             return Task::none();
         };
-        match question.end {
-            End::LogOut => return self.send(&Command::Run { action: "log out".into() }),
-            End::Restart => self.change(Change::Restart),
-            End::PowerOff => self.change(Change::PowerOff),
+        match question.about {
+            About::End(End::LogOut) => {
+                return self.send(&Command::Run { action: "log out".into() });
+            }
+            About::End(End::Restart) => self.change(Change::Restart),
+            About::End(End::PowerOff) => self.change(Change::PowerOff),
+            About::Network(point) => self.change_network(network::Change::Remove(point)),
+            About::Device(device) => {
+                let name = device.name.clone();
+                self.change_bluetooth(None, &name, move || pair::remove(&device));
+            }
+            About::Compare { answer, .. } => _ = answer.unbounded_send(true),
+            About::Type { .. } => {}
         }
         Task::none()
+    }
+
+    fn cancel(&mut self) {
+        let about = self.question.take().map(|question| question.about);
+        if let Some(About::Compare { device, .. } | About::Type { device, .. }) = about {
+            self.stop(*device);
+        }
+    }
+
+    /// Opens the question before the removal of a saved network or of a paired device.
+    fn ask_removal(&mut self, target: Target) {
+        let about = match target {
+            Target::Point(id) => {
+                let point = self.networks.as_ref().and_then(|it| network::point(it, id));
+                let point = point.filter(|point| point.profile.is_some());
+                point.map(|point| About::Network(Box::new(point.clone())))
+            }
+            Target::Peer(id) => {
+                let device = self.device(id).filter(|device| device.is_paired);
+                device.map(|device| About::Device(Box::new(device.clone())))
+            }
+            _ => None,
+        };
+        if let Some(about) = about {
+            self.error = None;
+            self.question = Some(Question::new(about));
+        }
     }
 
     fn view(&self) -> Element<'_, Message> {
         let colors = self.colors();
         let windows = self.state.windows.len();
         let content = match &self.question {
-            Some(question) => view::question(question, power::consequence(windows), colors),
+            Some(question) => view::question(question, windows, colors),
             None => view::rows(&self.rows, self.selected, self.field.as_ref(), colors),
         };
         view::with_error(content, self.error.as_deref(), colors)

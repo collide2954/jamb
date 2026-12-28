@@ -10,12 +10,11 @@ use futures::{FutureExt, StreamExt};
 use zbus::connection::Builder;
 use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, message};
 
-use crate::connect;
 use crate::network::{ACTIVE, PATH, PROGRAM};
+use crate::{OBJECTS, connect};
 
 /// The object above all others of the program.
 const ABOVE: &str = "/org/freedesktop";
-const OBJECTS: &str = "org.freedesktop.DBus.ObjectManager";
 
 pub(crate) const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
@@ -33,7 +32,7 @@ const SEARCH: Duration = Duration::from_secs(10);
 const PAGE: &str = "http://nmcheck.gnome.org";
 
 pub(crate) type Properties = HashMap<String, OwnedVariant>;
-type Objects = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
+pub(crate) type Objects = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Networks {
@@ -227,7 +226,8 @@ pub(crate) async fn read_settings(
     reply.body().deserialize()
 }
 
-fn get<T: TryFrom<OwnedVariant>>(properties: &Properties, name: &str) -> Option<T> {
+/// Returns a property, or nothing if it is missing or has another type.
+pub(crate) fn get<T: TryFrom<OwnedVariant>>(properties: &Properties, name: &str) -> Option<T> {
     T::try_from(properties.get(name)?.clone()).ok()
 }
 

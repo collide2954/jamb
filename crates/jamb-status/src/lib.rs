@@ -2,13 +2,16 @@
 //! one.
 
 pub mod battery;
+pub mod bluetooth;
 pub mod join;
 pub mod light;
 pub mod login;
 pub mod music;
 pub mod network;
 pub mod networks;
+pub mod pair;
 pub mod power;
+mod radio;
 pub mod wpctl;
 
 use std::time::Duration;
@@ -18,6 +21,7 @@ use zbus::connection::Builder;
 use zbus::{Connection, DBusError as _, MatchRule, OwnedVariant, message};
 
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+const OBJECTS: &str = "org.freedesktop.DBus.ObjectManager";
 
 /// The time in which a program has to answer. One that hangs must not stop the others.
 const PATIENCE: Duration = Duration::from_secs(2);

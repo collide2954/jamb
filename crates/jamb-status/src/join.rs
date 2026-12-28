@@ -64,6 +64,15 @@ pub fn disconnect(active: &OwnedObjectPath) -> zbus::Result<()> {
     })
 }
 
+/// Removes a saved connection.
+pub fn remove(profile: &OwnedObjectPath) -> zbus::Result<()> {
+    zbus::block_on(async {
+        let connection = connect(Builder::system()).await?;
+        connection.call_method(Some(PROGRAM), profile, Some(PROFILE), "Delete", &()).await?;
+        Ok(())
+    })
+}
+
 /// Connects a cable, and waits for the result.
 pub fn connect_cable(cable: &Cable) -> Result<(), Failure> {
     zbus::block_on(async {

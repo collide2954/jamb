@@ -47,6 +47,8 @@ pub enum Panel {
     Clock,
     /// The Wi-Fi networks, the cables and the tunnels.
     Network,
+    /// The Bluetooth devices.
+    Bluetooth,
     /// The volumes, and the devices for the sound.
     Sound,
     /// The battery, the screen and the end of the session.
@@ -54,13 +56,15 @@ pub enum Panel {
 }
 
 impl Panel {
-    pub const ALL: [Self; 4] = [Self::Clock, Self::Network, Self::Sound, Self::Power];
+    pub const ALL: [Self; 5] =
+        [Self::Clock, Self::Network, Self::Bluetooth, Self::Sound, Self::Power];
 
     /// The name of the panel in the settings and for its program.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Clock => "notifications",
             Self::Network => "network",
+            Self::Bluetooth => "bluetooth",
             Self::Sound => "sound",
             Self::Power => "power",
         }
@@ -76,6 +80,7 @@ impl Panel {
         match self {
             Self::Clock => "jamb-panel-clock",
             Self::Network => "jamb-panel-network",
+            Self::Bluetooth => "jamb-panel-bluetooth",
             Self::Sound => "jamb-panel-sound",
             Self::Power => "jamb-panel-power",
         }

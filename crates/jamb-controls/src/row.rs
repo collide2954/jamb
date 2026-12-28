@@ -1,5 +1,7 @@
 //! The rows of a panel, without their look.
 
+use std::iter;
+
 use jamb_control::Level;
 use jamb_look::{ROW_HEIGHT, SPACE_INSIDE};
 use jamb_status::power::Mode;
@@ -30,6 +32,12 @@ pub enum Target {
     Point(u64),
     Cable(u64),
     Tunnel(u64),
+    /// The switch for the Bluetooth radio.
+    Bluetooth,
+    /// A Bluetooth device by its number.
+    Peer(u64),
+    /// The search for new Bluetooth devices.
+    Search,
 }
 
 /// An action that closes all apps.
@@ -82,7 +90,7 @@ pub enum Shape {
     Place {
         icon: Icon,
         name: String,
-        detail: &'static str,
+        detail: String,
         chosen: bool,
         /// It needs a password that is not saved.
         locked: bool,
@@ -162,6 +170,23 @@ pub fn reveal_field(rows: &[Row], offset: f32) -> f32 {
     offset.max(end - height(rows)).min(top(rows, index.saturating_sub(1)))
 }
 
+/// Keeps the entries of a list at their places while the panel is open, so that a click does not hit another one. A new entry
+/// goes below the one that it would follow in a new list.
+pub fn keep_places<T>(old: &[T], new: Vec<T>, id: impl Fn(&T) -> u64) -> Vec<T> {
+    let place = |list: &[T], wanted| list.iter().position(|entry| id(entry) == wanted);
+    let ids: Vec<u64> = new.iter().map(&id).collect();
+    let above = iter::once(None).chain(ids.into_iter().map(Some));
+    let (mut kept, new): (Vec<_>, Vec<_>) =
+        above.zip(new).partition(|(_, entry)| place(old, id(entry)).is_some());
+    kept.sort_by_key(|(_, entry)| place(old, id(entry)));
+    let mut list: Vec<T> = kept.into_iter().map(|(_, entry)| entry).collect();
+    for (above, entry) in new {
+        let index = above.and_then(|id| place(&list, id)).map_or(0, |index| index + 1);
+        list.insert(index, entry);
+    }
+    list
+}
+
 /// Returns the target of the next row that has one. The selection stops at both ends.
 pub fn step(rows: &[Row], present: Option<Target>, by: isize) -> Option<Target> {
     let targets: Vec<Target> = rows.iter().filter_map(|row| row.target).collect();
@@ -178,6 +203,21 @@ pub fn step(rows: &[Row], present: Option<Target>, by: isize) -> Option<Target> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_entries_keep_their_places() {
+        for (old, new, expected) in [
+            ("", "abc", "abc"),
+            ("abc", "cab", "abc"),
+            ("abc", "cb", "bc"),
+            ("abc", "xcab", "xabc"),
+            ("abc", "caxyb", "axybc"),
+        ] {
+            let list = |names: &str| names.chars().collect::<Vec<char>>();
+            let kept = keep_places(&list(old), list(new), |name| u64::from(*name));
+            assert_eq!(kept, list(expected), "{old} {new}");
+        }
+    }
 
     fn rows() -> Vec<Row> {
         let action = || Shape::Action { name: "", keys: String::new() };

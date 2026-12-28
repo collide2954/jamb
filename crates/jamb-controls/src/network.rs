@@ -1,13 +1,17 @@
 //! The rows of the panel for the network, and its password field.
 
-use std::{fmt, iter, mem};
+use std::{fmt, iter, thread};
 
+use iced::Task;
+use iced::widget::operation::{self, AbsoluteOffset};
+use jamb_control::Command;
 use jamb_status::join::{self, Failure};
 use jamb_status::networks::{Cable, Link, Networks, Point, Security, Tunnel, Wifi};
 use jamb_status::reason;
 use jamb_widgets::{Icon, status};
 
-use crate::row::{Row, Shape, Target};
+use crate::row::{self, Row, Shape, Target};
+use crate::{Controls, Message, view};
 
 /// The field for the password of a network, below its row.
 #[derive(Clone, Default)]
@@ -48,6 +52,8 @@ pub enum Change {
     Cable(Cable),
     Tunnel(Tunnel),
     Wifi(Box<Point>, Option<String>),
+    /// The removal of a saved network.
+    Remove(Box<Point>),
 }
 
 impl fmt::Debug for Change {
@@ -64,7 +70,7 @@ impl Change {
             Self::End(_) => "The connection".into(),
             Self::Cable(_) => "The cable".into(),
             Self::Tunnel(tunnel) => tunnel.name.clone(),
-            Self::Wifi(point, _) => point.name.clone(),
+            Self::Wifi(point, _) | Self::Remove(point) => point.name.clone(),
         }
     }
 
@@ -82,6 +88,9 @@ impl Change {
             Self::Cable(cable) => join::connect_cable(cable),
             Self::Tunnel(tunnel) => join::connect_tunnel(tunnel),
             Self::Wifi(point, password) => join::connect_wifi(point, password.as_deref()),
+            Self::Remove(point) => {
+                point.profile.as_ref().map_or(Ok(()), join::remove).map_err(failure)
+            }
         };
         Outcome { name, network, failure: result.err() }
     }
@@ -156,27 +165,7 @@ fn wifi_rows(wifi: &Wifi, field: Option<&Field>) -> Vec<Row> {
 
 fn place(icon: Icon, name: String, link: &Link, locked: bool) -> Shape {
     let detail = if matches!(link, Link::Starts(_)) { "connecting" } else { "" };
-    Shape::Place { icon, name, detail, chosen: matches!(link, Link::On(_)), locked }
-}
-
-/// Keeps the networks at their places while the panel is open, so that a click does not hit another one. A new network goes
-/// below the one that it would follow in a new list.
-pub fn keep_order(old: &Networks, new: &mut Networks) {
-    let (Some(old), Some(wifi)) = (&old.wifi, &mut new.wifi) else {
-        return;
-    };
-    let place = |points: &[Point], id| points.iter().position(|point| point.id == id);
-    let sorted = mem::take(&mut wifi.points);
-    let ids: Vec<u64> = sorted.iter().map(|point| point.id).collect();
-    let above = iter::once(None).chain(ids.into_iter().map(Some));
-    let (mut kept, new): (Vec<_>, Vec<_>) =
-        above.zip(sorted).partition(|(_, point)| place(&old.points, point.id).is_some());
-    kept.sort_by_key(|(_, point)| place(&old.points, point.id));
-    wifi.points = kept.into_iter().map(|(_, point)| point).collect();
-    for (above, point) in new {
-        let index = above.and_then(|id| place(&wifi.points, id)).map_or(0, |index| index + 1);
-        wifi.points.insert(index, point);
-    }
+    Shape::Place { icon, name, detail: detail.into(), chosen: matches!(link, Link::On(_)), locked }
 }
 
 /// Returns the change after a click on a row.
@@ -241,6 +230,86 @@ pub fn problem(security: Security, password: &str) -> Option<&'static str> {
     }
 }
 
+impl Controls {
+    pub fn has_open_field(&self) -> bool {
+        self.field.as_ref().is_some_and(|field| !field.waits)
+    }
+
+    pub fn run_network(&mut self, target: Target) -> Task<Message> {
+        let Some(networks) = &self.networks else {
+            return Task::none();
+        };
+        let next = step(networks, target);
+        let open = self.field.take_if(|field| !field.waits);
+        match next {
+            Step::Run(change) => self.change_network(change),
+            // Another click on the same row closes the field.
+            Step::Ask(id) if open.is_some_and(|field| field.id == id) => {}
+            Step::Ask(id) => return self.ask(Field { id, ..Field::default() }),
+            Step::Refuse(reason) => self.error = Some(reason.into()),
+            Step::Browse(page) => {
+                let program = vec!["xdg-open".into(), page];
+                return self.send(&Command::Start { app: "network-login".into(), program });
+            }
+            Step::Nothing => {}
+        }
+        Task::none()
+    }
+
+    /// Opens the password field, and moves it into the visible part.
+    fn ask(&mut self, field: Field) -> Task<Message> {
+        self.field = Some(field);
+        self.read_rows();
+        self.offset = row::reveal_field(&self.rows, self.offset);
+        let offset = AbsoluteOffset { x: 0.0, y: self.offset };
+        Task::batch([operation::focus(view::FIELD), operation::scroll_to(view::ROWS, offset)])
+    }
+
+    /// Runs a change in a thread of its own, because it can take a minute and the user can end it before.
+    pub fn change_network(&self, change: Change) {
+        let reports = self.reports.clone();
+        thread::spawn(move || {
+            let _ = reports.unbounded_send(Message::Outcome(change.apply()));
+        });
+    }
+
+    /// Connects with the password in the field.
+    pub fn join(&mut self) {
+        self.error = None;
+        let (Some(networks), Some(field)) = (&self.networks, &mut self.field) else {
+            return;
+        };
+        let Some(point) = point(networks, field.id) else {
+            self.error = Some("The network is out of range".into());
+            return;
+        };
+        field.problem = problem(point.security, &field.password).map(Into::into);
+        if field.problem.is_none() {
+            field.waits = true;
+            let change = Change::Wifi(Box::new(point.clone()), Some(field.password.clone()));
+            self.change_network(change);
+        }
+    }
+
+    pub fn end_change(&mut self, outcome: Outcome) -> Task<Message> {
+        let waiting = self.field.take_if(|field| field.waits && Some(field.id) == outcome.network);
+        let Some(failure) = outcome.failure else {
+            return Task::none();
+        };
+        match outcome.network {
+            // A field of another network is open.
+            Some(id) if failure.needs_password && self.field.is_none() => {
+                let field = waiting.unwrap_or_default();
+                self.ask(Field { id, problem: Some(failure.text), waits: false, ..field })
+            }
+            _ => {
+                self.error = Some(format!("{}: {}", outcome.name, failure.text));
+                Task::none()
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,29 +331,6 @@ mod tests {
     fn networks(points: Vec<Point>) -> Networks {
         let wifi = Wifi { is_on: true, is_blocked: false, points };
         Networks { wifi: Some(wifi), ..Networks::default() }
-    }
-
-    fn names(networks: &Networks) -> String {
-        networks.wifi.iter().flat_map(|wifi| &wifi.points).map(|point| &*point.name).collect()
-    }
-
-    #[test]
-    fn the_networks_keep_their_places() {
-        let list = |names: &str| {
-            let names = names.chars().map(|name| point(&name.to_string(), Security::Open));
-            networks(names.collect())
-        };
-        for (old, new, expected) in [
-            ("", "abc", "abc"),
-            ("abc", "cab", "abc"),
-            ("abc", "cb", "bc"),
-            ("abc", "xcab", "xabc"),
-            ("abc", "caxyb", "axybc"),
-        ] {
-            let mut present = list(new);
-            keep_order(&list(old), &mut present);
-            assert_eq!(names(&present), expected, "{old} {new}");
-        }
     }
 
     #[test]

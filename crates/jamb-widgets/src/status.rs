@@ -2,6 +2,7 @@
 
 use jamb_control::{Device, Level};
 use jamb_status::battery::Battery;
+use jamb_status::bluetooth::{Bluetooth, Kind};
 use jamb_status::network::Network;
 use lucide_icons::Icon;
 
@@ -22,6 +23,32 @@ pub const fn network(network: Network) -> Icon {
         Network::Wired => Icon::EthernetPort,
         Network::Wireless(percent) => strength(percent),
         Network::Other => Icon::Smartphone,
+    }
+}
+
+/// The icon for Bluetooth in the bar, if the computer has it.
+pub fn bluetooth(bluetooth: &Bluetooth) -> Option<Icon> {
+    let switch = bluetooth.switch?;
+    Some(match bluetooth.devices.iter().any(|device| device.is_connected) {
+        _ if !switch.is_on => Icon::BluetoothOff,
+        true => Icon::BluetoothConnected,
+        false => Icon::Bluetooth,
+    })
+}
+
+pub const fn device(kind: Kind) -> Icon {
+    match kind {
+        Kind::Headphones => Icon::Headphones,
+        Kind::Speaker => Icon::Speaker,
+        Kind::Keyboard => Icon::Keyboard,
+        Kind::Mouse => Icon::Mouse,
+        Kind::Gamepad => Icon::Gamepad2,
+        Kind::Tablet => Icon::PenTool,
+        Kind::Phone => Icon::Smartphone,
+        Kind::Computer => Icon::Laptop,
+        Kind::Printer => Icon::Printer,
+        Kind::Camera => Icon::Camera,
+        Kind::Other => Icon::Bluetooth,
     }
 }
 

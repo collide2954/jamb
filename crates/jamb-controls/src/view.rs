@@ -1,7 +1,7 @@
 //! The look of a panel.
 
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, button, column, container, row, space, text, text_input};
+use iced::widget::{Column, button, column, container, mouse_area, row, space, text, text_input};
 use iced::{Background, Border, Center, Element, Fill, Padding, Shrink};
 use jamb_control::Level;
 use jamb_look::{
@@ -10,13 +10,13 @@ use jamb_look::{
 };
 use jamb_widgets::slider::slider;
 use jamb_widgets::{
-    BOLD, Icon, LINE, WRAPPING, cut, fill, filled, flat, icon, line, measure, measure_height,
-    paint, scroll, status,
+    BOLD, Icon, LINE, WRAPPING, cut, fill, filled, flat, icon, line, measure, measure_bold,
+    measure_height, paint, scroll, status,
 };
 
 use crate::Message;
 use crate::network::Field;
-use crate::power::Question;
+use crate::question::Question;
 use crate::row::{Row, Shape, Target, height, scrolls};
 
 /// The name of the scrolling area.
@@ -27,6 +27,10 @@ pub const FIELD: &str = "password";
 
 /// The width of the content of a row in a long list.
 const CONTENT_WIDTH: f32 = PANEL_WIDTH - 6.0 * SPACE_INSIDE;
+
+/// The size of a number that the user compares or types, and the height of its line.
+const CODE_SIZE: f32 = 24.0;
+const CODE_HEIGHT: f32 = 44.0;
 
 /// The width of a longer text.
 const TEXT_WIDTH: f32 = PANEL_WIDTH - 2.0 * SPACE;
@@ -43,9 +47,10 @@ pub fn rows_height(rows: &[Row]) -> f32 {
     height(rows) + 2.0 * SPACE_INSIDE
 }
 
-pub fn question_height(consequence: &str) -> f32 {
-    let text = measure_height(consequence, TEXT_WIDTH).ceil();
-    SPACE_INSIDE + ROW_HEIGHT + text + SPACE_GROUPS + ROW_HEIGHT + SPACE
+pub fn question_height(question: &Question, windows: usize) -> f32 {
+    let text = measure_height(&question.text(windows), TEXT_WIDTH).ceil();
+    let code = if question.code().is_some() { CODE_HEIGHT } else { 0.0 };
+    SPACE_INSIDE + ROW_HEIGHT + text + code + SPACE_GROUPS + ROW_HEIGHT + SPACE
 }
 
 pub fn error_height(error: &str) -> f32 {
@@ -152,7 +157,12 @@ fn view(row: &Row, selected: bool, colors: Colors) -> Element<'_, Message> {
                 paint.small(detail),
                 mark
             ];
-            pressed(content.spacing(SPACE).align_y(Center).into(), target, paint)
+            let row = pressed(content.spacing(SPACE).align_y(Center).into(), target, paint);
+            let row = mouse_area(row);
+            match target {
+                Some(target) => row.on_right_press(Message::Remove(target)).into(),
+                None => row.into(),
+            }
         }
         (Shape::Problem(words), _) => {
             let start = ICON_SIZE + SPACE + SPACE_INSIDE;
@@ -315,13 +325,15 @@ fn switch<'a>(on: bool, paint: Paint) -> Element<'a, Message> {
         .into()
 }
 
-pub fn question<'a>(
-    question: &Question,
-    consequence: String,
-    colors: Colors,
-) -> Element<'a, Message> {
-    let heading = container(text(question.heading()).font(BOLD)).center_y(ROW_HEIGHT);
-    let consequence = text(consequence).wrapping(WRAPPING).width(TEXT_WIDTH);
+pub fn question(question: &Question, windows: usize, colors: Colors) -> Element<'_, Message> {
+    let heading = question.heading();
+    let heading = cut(&heading, TEXT_WIDTH, measure_bold);
+    let heading = text(heading).font(BOLD).wrapping(Wrapping::None);
+    let heading = container(heading).center_y(ROW_HEIGHT);
+    let words = text(question.text(windows)).wrapping(WRAPPING).width(TEXT_WIDTH);
+    let code = question
+        .code()
+        .map(|code| container(text(code).size(CODE_SIZE)).center_x(Fill).align_bottom(CODE_HEIGHT));
     let (is_on_button, ring) = (question.is_on_button, question.shows_ring);
     let named = |name| button(container(text(name)).center_y(Fill)).padding([0.0, SPACE_GROUPS]);
     let with_ring = move |style: button::Style, has_ring: bool| {
@@ -333,17 +345,18 @@ pub fn question<'a>(
         .height(ROW_HEIGHT)
         .on_press(Message::Cancel)
         .style(move |_, status| with_ring(filled(false, colors, status), ring && !is_on_button));
-    let confirm = named(question.button()).height(ROW_HEIGHT).on_press(Message::Confirm).style(
-        move |_, status| {
+    let color = if question.is_dangerous() { colors.danger_fill } else { colors.accent_fill };
+    let confirm = question.button().map(|name| {
+        named(name).height(ROW_HEIGHT).on_press(Message::Confirm).style(move |_, status| {
             let pointed = matches!(status, button::Status::Hovered | button::Status::Pressed);
             let light = colors.fill_text.with_opacity(if pointed { 0.1 } else { 0.0 });
-            let style = fill(light.over(colors.danger_fill));
+            let style = fill(light.over(color));
             let style = button::Style { text_color: paint(colors.fill_text), ..style };
             with_ring(style, ring && is_on_button)
-        },
-    );
+        })
+    });
     let buttons = row![space().width(Fill), cancel, confirm].spacing(SPACE).height(Shrink);
     let gap = space().height(SPACE_GROUPS);
     let padding = Padding::from([0.0, SPACE]).top(SPACE_INSIDE).bottom(SPACE);
-    container(column![heading, consequence, gap, buttons]).padding(padding).into()
+    container(column![heading, words, code, gap, buttons]).padding(padding).into()
 }
