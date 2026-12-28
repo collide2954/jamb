@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm,
+    wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1;
@@ -39,6 +39,8 @@ pub enum Event {
     Frame,
     /// The pointer has entered the window, and shows the cursor of the app.
     Cursor,
+    /// The number of monitors that the app knows has changed.
+    Monitors(usize),
 }
 
 #[derive(Default)]
@@ -48,6 +50,8 @@ struct Globals {
     shell: Option<xdg_wm_base::XdgWmBase>,
     seat: Option<wl_seat::WlSeat>,
     idle: Option<ZwpIdleInhibitManagerV1>,
+    /// The names of the monitors in the registry.
+    monitors: Vec<u32>,
 }
 
 /// The part of the app that a surface shows.
@@ -161,6 +165,8 @@ impl App {
             events: Vec::new(),
         };
         queue.roundtrip(&mut inner).unwrap();
+        // The monitors at the start are not a change.
+        inner.events.clear();
 
         let surface = inner.globals.compositor.as_ref().unwrap().create_surface(&handle, ());
         let shell = inner.globals.shell.as_ref().unwrap();
@@ -297,10 +303,22 @@ impl Dispatch<WlRegistry, ()> for Inner {
         _: &Connection,
         handle: &QueueHandle<Self>,
     ) {
-        let wl_registry::Event::Global { name, interface, .. } = event else {
-            return;
+        let (name, interface) = match event {
+            wl_registry::Event::Global { name, interface, .. } => (name, interface),
+            wl_registry::Event::GlobalRemove { name } => {
+                let known = inner.globals.monitors.len();
+                inner.globals.monitors.retain(|monitor| *monitor != name);
+                if inner.globals.monitors.len() != known {
+                    inner.events.push(Event::Monitors(inner.globals.monitors.len()));
+                }
+                return;
+            }
+            _ => return,
         };
-        if interface == wl_compositor::WlCompositor::interface().name {
+        if interface == wl_output::WlOutput::interface().name {
+            inner.globals.monitors.push(name);
+            inner.events.push(Event::Monitors(inner.globals.monitors.len()));
+        } else if interface == wl_compositor::WlCompositor::interface().name {
             inner.globals.compositor = Some(registry.bind(name, 4, handle, ()));
         } else if interface == wl_shm::WlShm::interface().name {
             inner.globals.shm = Some(registry.bind(name, 1, handle, ()));

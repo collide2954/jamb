@@ -19,7 +19,9 @@ use smithay::output::Output;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::calloop::{EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction};
-use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_server::backend::{
+    ClientData, ClientId, DisconnectReason, GlobalId,
+};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Display, DisplayHandle};
 use smithay::utils::{Clock, Logical, Monotonic, Point, SERIAL_COUNTER};
@@ -55,6 +57,9 @@ use crate::restore::Restore;
 use crate::settings::Settings;
 use crate::x11::{X11, is_same_app};
 use crate::{apps, session, shell};
+
+/// The time that apps have to notice that an output is gone.
+const FORGET: Duration = Duration::from_secs(5);
 
 /// The delay and the rate of the key repetition.
 const REPEAT: (i32, i32) = (500, 33);
@@ -120,6 +125,8 @@ pub struct Jamb {
     pub drag_icon: Option<WlSurface>,
 
     frames: Vec<(Output, Frame)>,
+    /// The outputs that the apps know.
+    shared: Vec<(Output, GlobalId)>,
 }
 
 /// A window with a size.
@@ -284,6 +291,7 @@ pub fn run(kind: &Kind, again: bool, program: &[String]) -> Result<()> {
         cursors: Cursors::load(),
         drag_icon: None,
         frames: Vec::new(),
+        shared: Vec::new(),
     };
     Backend::start(&mut jamb)?;
     jamb.start_idle();
@@ -389,7 +397,7 @@ impl Jamb {
         output.change_current_state(None, None, Some(scale), None);
         let right = self.desk.outputs().iter().map(|output| output.rect.right()).max().unwrap_or(0);
         output.change_current_state(None, None, None, Some((right, 0).into()));
-        output.create_global::<Self>(&self.display);
+        self.shared.push((output.clone(), output.create_global::<Self>(&self.display)));
         self.space.map_output(output, (right, 0));
         if self.frames.is_empty()
             && let Some(area) = self.space.output_geometry(output)
@@ -414,6 +422,7 @@ impl Jamb {
 
     pub fn disconnect_output(&mut self, output: &Output) {
         self.frames.retain(|(other, _)| other != output);
+        self.forget_shared(output);
         self.space.unmap_output(output);
         self.background.forget(output);
         self.forget_source(&Source::Screen(output.clone()));
@@ -427,6 +436,22 @@ impl Jamb {
         });
         self.arrange();
         self.move_pointer(self.pointer.current_location());
+    }
+
+    /// Tells the apps that an output is gone.
+    fn forget_shared(&mut self, output: &Output) {
+        for (_, id) in self.shared.extract_if(.., |(other, _)| other == output) {
+            self.display.disable_global::<Self>(id.clone());
+            // An app that starts to use the output at the same moment would otherwise get an error, which ends it.
+            let timer = Timer::from_duration(FORGET);
+            let inserted = self.events.insert_source(timer, move |_, (), jamb| {
+                jamb.display.remove_global::<Self>(id.clone());
+                TimeoutAction::Drop
+            });
+            if let Err(error) = inserted {
+                tracing::error!("Could not start a timer: {error}");
+            }
+        }
     }
 
     pub fn queue_draw(&mut self) {

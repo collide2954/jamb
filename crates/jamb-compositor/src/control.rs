@@ -104,6 +104,7 @@ impl Jamb {
             Command::Key { .. }
                 | Command::Pointer { .. }
                 | Command::Button { .. }
+                | Command::Monitor { .. }
                 | Command::Picture { .. }
         );
         if simulated && !self.backend.is_headless() {
@@ -175,8 +176,9 @@ impl Jamb {
                 let state = if pressed { ButtonState::Pressed } else { ButtonState::Released };
                 self.button(code, state, time);
             }
-            Command::Picture { path } => {
-                self.backend.request_picture(path);
+            Command::Monitor { name, size } => self.change_monitor(&name, size),
+            Command::Picture { path, output } => {
+                self.backend.request_picture(path, output.as_deref());
                 self.queue_draw();
             }
         }

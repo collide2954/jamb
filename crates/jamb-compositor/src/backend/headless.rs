@@ -19,7 +19,12 @@ use crate::state::Jamb;
 #[derive(Debug)]
 pub struct Headless {
     renderer: GlesRenderer,
-    screen: GlesTexture,
+    screens: Vec<Screen>,
+}
+
+#[derive(Debug)]
+struct Screen {
+    texture: GlesTexture,
     damage: OutputDamageTracker,
     output: Output,
     size: (i32, i32),
@@ -28,8 +33,14 @@ pub struct Headless {
 
 impl Headless {
     pub fn new(size: (i32, i32)) -> Result<Self> {
-        let mut renderer = renderer()?;
-        let screen = renderer
+        let mut headless = Self { renderer: renderer()?, screens: Vec::new() };
+        headless.connect("HEADLESS-1", size)?;
+        Ok(headless)
+    }
+
+    fn connect(&mut self, name: &str, size: (i32, i32)) -> Result<Output> {
+        let texture = self
+            .renderer
             .create_buffer(Fourcc::Abgr8888, size.into())
             .context("Could not create the virtual screen")?;
         let properties = PhysicalProperties {
@@ -38,34 +49,46 @@ impl Headless {
             make: "Jamb".into(),
             model: "Virtual".into(),
         };
-        let output = Output::new("HEADLESS-1".into(), properties);
+        let output = Output::new(name.into(), properties);
         let mode = Mode { size: size.into(), refresh: 60_000 };
         output.set_preferred(mode);
         output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
         let damage = OutputDamageTracker::from_output(&output);
-        Ok(Self { renderer, screen, damage, output, size, pictures: Vec::new() })
+        let screen = Screen { texture, damage, output: output.clone(), size, pictures: Vec::new() };
+        self.screens.push(screen);
+        Ok(output)
     }
 
     pub fn renderer(&mut self) -> &mut GlesRenderer {
         &mut self.renderer
     }
 
-    pub fn request_picture(&mut self, path: PathBuf) {
-        self.pictures.push(path);
+    pub fn request_picture(&mut self, path: PathBuf, output: Option<&str>) {
+        let wanted = |screen: &&mut Screen| output.is_none_or(|name| screen.output.name() == name);
+        if let Some(screen) = self.screens.iter_mut().find(wanted) {
+            screen.pictures.push(path);
+        }
     }
 
-    pub fn draw(&mut self, elements: &mut Elements<'_>, clear: Color32F) -> Result<()> {
+    pub fn draw(
+        &mut self,
+        output: &Output,
+        elements: &mut Elements<'_>,
+        clear: Color32F,
+    ) -> Result<()> {
+        let screen = self.screens.iter_mut().find(|screen| screen.output == *output);
+        let screen = screen.context("The virtual screen is not connected")?;
         let elements = elements(&mut self.renderer);
-        let mut frame = self.renderer.bind(&mut self.screen)?;
-        self.damage.render_output(&mut self.renderer, &mut frame, 1, &elements, clear)?;
-        if self.pictures.is_empty() {
+        let mut frame = self.renderer.bind(&mut screen.texture)?;
+        screen.damage.render_output(&mut self.renderer, &mut frame, 1, &elements, clear)?;
+        if screen.pictures.is_empty() {
             return Ok(());
         }
-        let area = Rectangle::from_size(self.size.into());
+        let area = Rectangle::from_size(screen.size.into());
         let copy = self.renderer.copy_framebuffer(&frame, area, Fourcc::Abgr8888)?;
         let pixels = self.renderer.map_texture(&copy)?;
-        for path in self.pictures.drain(..) {
-            write_picture(&path, self.size, pixels)?;
+        for path in screen.pictures.drain(..) {
+            write_picture(&path, screen.size, pixels)?;
         }
         Ok(())
     }
@@ -96,8 +119,28 @@ fn write_picture(path: &Path, (width, height): (i32, i32), pixels: &[u8]) -> Res
 }
 
 pub fn start(jamb: &mut Jamb) {
-    if let Backend::Headless(headless) = &jamb.backend {
-        let output = headless.output.clone();
+    if let Backend::Headless(headless) = &jamb.backend
+        && let Some(screen) = headless.screens.first()
+    {
+        let output = screen.output.clone();
         jamb.connect_output(&output);
+    }
+}
+
+impl Jamb {
+    /// Connects a virtual screen, or disconnects it without a size.
+    pub fn change_monitor(&mut self, name: &str, size: Option<(i32, i32)>) {
+        let Backend::Headless(headless) = &mut self.backend else {
+            return;
+        };
+        if let Some(size) = size {
+            match headless.connect(name, size) {
+                Ok(output) => self.connect_output(&output),
+                Err(error) => tracing::warn!("Could not add a screen: {error:#}"),
+            }
+        } else if let Some(index) = headless.screens.iter().position(|s| s.output.name() == name) {
+            let screen = headless.screens.remove(index);
+            self.disconnect_output(&screen.output);
+        }
     }
 }

@@ -248,16 +248,31 @@ impl Desktop {
         fs::write(self.folder.path().join("lock-input"), text).unwrap();
     }
 
+    /// Connects a monitor at the right of the others, or disconnects it without a size.
+    pub fn monitor(&mut self, name: &str, size: Option<(i32, i32)>) {
+        self.send(&Command::Monitor { name: name.into(), size });
+        self.wait(|state| state.outputs.iter().any(|output| output.name == name) == size.is_some());
+    }
+
     /// Requests a picture of the next frame, and returns its path before the frame exists.
     pub fn request_picture(&mut self) -> PathBuf {
+        self.request_picture_of(None)
+    }
+
+    fn request_picture_of(&mut self, output: Option<&str>) -> PathBuf {
         let path = self.folder.path().join("picture.png");
         let _ = fs::remove_file(&path);
-        self.send(&Command::Picture { path: path.clone() });
+        self.send(&Command::Picture { path: path.clone(), output: output.map(Into::into) });
         path
     }
 
     pub fn picture(&mut self) -> Picture {
-        let path = self.request_picture();
+        self.picture_of(None)
+    }
+
+    /// Takes a picture of a monitor, of the first one without a name.
+    pub fn picture_of(&mut self, output: Option<&str>) -> Picture {
+        let path = self.request_picture_of(output);
         let start = Instant::now();
         while !path.exists() {
             assert!(start.elapsed() < PATIENCE, "The compositor wrote no picture");
@@ -268,9 +283,18 @@ impl Desktop {
 
     /// Waits for a picture. If it does not come, the result is the last one.
     pub fn picture_with(&mut self, expected: impl Fn(&Picture) -> bool) -> Option<Picture> {
+        self.picture_of_with(None, expected)
+    }
+
+    /// Waits for a picture of a monitor. If it does not come, the result is the last one.
+    pub fn picture_of_with(
+        &mut self,
+        output: Option<&str>,
+        expected: impl Fn(&Picture) -> bool,
+    ) -> Option<Picture> {
         let start = Instant::now();
         loop {
-            let picture = self.picture();
+            let picture = self.picture_of(output);
             if expected(&picture) {
                 return None;
             }

@@ -24,7 +24,7 @@ pub enum Kind {
     Session,
     /// The compositor is a window of another desktop.
     Window,
-    /// The compositor has one virtual screen of this size and simulated input.
+    /// The compositor has a virtual screen of this size and simulated input. A test can connect more screens.
     Headless((i32, i32)),
 }
 
@@ -78,7 +78,7 @@ impl Backend {
         match self {
             Self::Session(session) => session.draw(output, elements, clear),
             Self::Window(nested) => nested.draw(elements, clear).map(|()| false),
-            Self::Headless(headless) => headless.draw(elements, clear).map(|()| false),
+            Self::Headless(headless) => headless.draw(output, elements, clear).map(|()| false),
         }
     }
 
@@ -116,10 +116,10 @@ impl Backend {
         }
     }
 
-    /// Writes the next frame to a file.
-    pub fn request_picture(&mut self, path: PathBuf) {
+    /// Writes the next frame of an output to a file, of the first one without a name.
+    pub fn request_picture(&mut self, path: PathBuf, output: Option<&str>) {
         if let Self::Headless(headless) = self {
-            headless.request_picture(path);
+            headless.request_picture(path, output);
         }
     }
 }

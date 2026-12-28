@@ -245,9 +245,18 @@ pub enum Command {
         code: u32,
         pressed: bool,
     },
-    /// Writes the next frame as a PNG file. Only the headless compositor accepts it.
+    /// Connects a monitor with this size, or disconnects it without one. Only the headless compositor
+    /// accepts it.
+    Monitor {
+        name: String,
+        size: Option<(i32, i32)>,
+    },
+    /// Writes the next frame of a monitor as a PNG file, of the first one without a name. Only the headless
+    /// compositor accepts it.
     Picture {
         path: PathBuf,
+        #[serde(default)]
+        output: Option<String>,
     },
 }
 

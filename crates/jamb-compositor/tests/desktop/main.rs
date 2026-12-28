@@ -4,6 +4,7 @@
 mod app;
 mod desktop;
 mod memory;
+mod monitors;
 mod notices;
 mod viewer;
 mod x11;
