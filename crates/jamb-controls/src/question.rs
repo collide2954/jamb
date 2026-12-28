@@ -60,6 +60,9 @@ impl Question {
             About::End(_) => power::consequence(windows),
             About::Network(point) => match point.security {
                 Security::Account => {
+                    "The next connection needs the account again, and some institutions need their installer for it."
+                }
+                Security::Certificate => {
                     "Jamb cannot add this network again. The installer of your institution can."
                 }
                 Security::Open | Security::Encrypted => {

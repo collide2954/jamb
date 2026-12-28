@@ -52,6 +52,8 @@ pub enum Change {
     Cable(Cable),
     Tunnel(Tunnel),
     Wifi(Box<Point>, Option<String>),
+    /// The dialog for the account of a network.
+    Account(Box<Point>),
     /// The removal of a saved network.
     Remove(Box<Point>),
 }
@@ -70,7 +72,7 @@ impl Change {
             Self::End(_) => "The connection".into(),
             Self::Cable(_) => "The cable".into(),
             Self::Tunnel(tunnel) => tunnel.name.clone(),
-            Self::Wifi(point, _) | Self::Remove(point) => point.name.clone(),
+            Self::Wifi(point, _) | Self::Account(point) | Self::Remove(point) => point.name.clone(),
         }
     }
 
@@ -88,6 +90,7 @@ impl Change {
             Self::Cable(cable) => join::connect_cable(cable),
             Self::Tunnel(tunnel) => join::connect_tunnel(tunnel),
             Self::Wifi(point, password) => join::connect_wifi(point, password.as_deref()),
+            Self::Account(point) => join::ask_account(point),
             Self::Remove(point) => {
                 point.profile.as_ref().map_or(Ok(()), join::remove).map_err(failure)
             }
@@ -202,8 +205,9 @@ pub fn step(networks: &Networks, target: Target) -> Step {
             match point.security {
                 Security::Open | Security::Encrypted => join,
                 Security::Password | Security::NewPassword => Step::Ask(id),
-                Security::Account => Step::Refuse(
-                    "This network needs an account. The installer of your institution adds it.",
+                Security::Account => Step::Run(Change::Account(Box::new(point.clone()))),
+                Security::Certificate => Step::Refuse(
+                    "This network needs a certificate of yours. The installer of your institution adds it.",
                 ),
                 Security::Old => Step::Refuse(
                     "This network uses WEP, which is not safe. Fedora does not support it.",
@@ -296,7 +300,16 @@ impl Controls {
         let Some(failure) = outcome.failure else {
             return Task::none();
         };
+        let network = outcome.network.zip(self.networks.as_ref());
+        let point = network.and_then(|(id, networks)| point(networks, id));
         match outcome.network {
+            Some(_)
+                if failure.needs_password
+                    && let Some(point) = point.filter(|it| it.security == Security::Account) =>
+            {
+                self.change_network(Change::Account(Box::new(point.clone())));
+                Task::none()
+            }
             // A field of another network is open.
             Some(id) if failure.needs_password && self.field.is_none() => {
                 let field = waiting.unwrap_or_default();
@@ -343,7 +356,9 @@ mod tests {
             (Security::NewPassword, false, "Ask"),
             (Security::Password, true, "Run"),
             (Security::Account, true, "Run"),
-            (Security::Account, false, "Refuse"),
+            (Security::Account, false, "Run"),
+            (Security::Certificate, true, "Run"),
+            (Security::Certificate, false, "Refuse"),
             (Security::Old, false, "Refuse"),
         ];
         for (security, is_saved, expected) in cases {
@@ -357,6 +372,13 @@ mod tests {
             point.link = active.clone();
             assert_eq!(step_of(point), Step::Run(Change::End(active.clone())));
         }
+    }
+
+    #[test]
+    fn a_new_network_with_an_account_opens_the_dialog() {
+        let point = point("a", Security::Account);
+        let step = step(&networks(vec![point.clone()]), Target::Point(point.id));
+        assert_eq!(step, Step::Run(Change::Account(Box::new(point))));
     }
 
     #[test]
@@ -384,7 +406,6 @@ mod tests {
             (Security::Password, &"x".repeat(64), false),
             (Security::NewPassword, "short", true),
             (Security::NewPassword, "", false),
-            (Security::Account, "", false),
         ] {
             assert_eq!(problem(security, password).is_none(), is_possible, "{password}");
         }

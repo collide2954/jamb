@@ -50,6 +50,8 @@ pub enum Work {
     Reply(Client, Reply),
     /// Answers the last question of a talk. Without an answer, the user has refused.
     Tell(u64, Option<Answer>),
+    /// The user has closed the dialog of a talk during the check of an answer.
+    Leave(u64),
     /// The questions of a client have ended.
     End(Client),
 }
@@ -132,6 +134,11 @@ impl Queue {
             self.waiting.push_back((source, question));
             self.open_next();
         }
+    }
+
+    /// Returns true if the user has closed the dialog of a talk during the check of an answer.
+    pub fn is_closed(&self, talk: u64) -> bool {
+        self.closed.contains(&talk)
     }
 
     /// Ends a talk.
@@ -225,7 +232,10 @@ impl Queue {
             (Source::Rights(cookie), true) => self.work.push(Work::Finish { cookie, right: false }),
             (Source::Rights(_), false) => {}
             (Source::Talk(talk), true) => self.work.push(Work::Tell(talk, None)),
-            (Source::Talk(talk), false) => _ = self.closed.insert(talk),
+            (Source::Talk(talk), false) => {
+                self.closed.insert(talk);
+                self.work.push(Work::Leave(talk));
+            }
             (Source::Client(client), true) => self.refuse(&client),
             (Source::Client(client), false) => {
                 let mut clients = self.clients.iter_mut();
@@ -435,8 +445,10 @@ mod tests {
         queue.say(1, question("one"));
         queue.answer(1, Answer::Button(0));
         queue.work();
+        assert!(!queue.is_closed(1));
         queue.end(1);
-        assert_eq!(queue.work(), []);
+        assert_eq!(queue.work(), [Work::Leave(1)]);
+        assert!(queue.is_closed(1));
         queue.say(1, question("two"));
         assert_eq!(queue.work(), [Work::Tell(1, None)]);
         queue.say(1, question("three"));

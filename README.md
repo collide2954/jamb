@@ -25,7 +25,7 @@ permits forks.
 | `jamb-lock` | The lock screen, which checks the password with PAM |
 | `jamb-notifications` | The cards with notifications, and the panel of the clock with the month and the list |
 | `jamb-portal` | The backend for `xdg-desktop-portal`, which shares a screen or a window with an app through PipeWire |
-| `jamb-prompt` | The dialog for the passwords of administrators, the keyring, SSH keys, GnuPG, VPNs and encrypted drives. It also mounts the drives |
+| `jamb-prompt` | The dialog for the passwords of administrators, the keyring, SSH keys, GnuPG, VPNs, networks with an account and encrypted drives. It also mounts the drives |
 
 `third-party/iced` has the changed crates of iced, with a patch and a reason for each change.
 
@@ -63,7 +63,8 @@ selected row, and Escape closes the panel. Delete, or a click with the right but
 paired device.
 
 - **Network:** the cable, the saved VPN connections and the Wi-Fi networks. A click connects or disconnects one, and a
-  field for the password opens below a new network. If the network has a login page, the first row opens it.
+  field for the password opens below a new network. A new network with an account, such as `eduroam`, opens the password
+  dialog. If the network has a login page, the first row opens it.
 - **Bluetooth:** the paired devices with their batteries, and a search for new ones. A click connects or disconnects a
   device, or pairs with a new one.
 - **Sound:** the volume, the output and the microphone, and the volume of each app that plays.
@@ -76,19 +77,35 @@ the same user has the same setting.
 ## Passwords
 
 A dialog opens when a program needs the rights of an administrator, or a password of the keyring, of an SSH key, of
-GnuPG, of a VPN or of an encrypted drive. It names the program, the network or the drive that needs the password. The
-rest of the screen is dark and does nothing until the dialog closes, and Escape cancels it. It stays open behind the
-lock screen.
+GnuPG, of a VPN, of a network with an account or of an encrypted drive. It names the program, the network or the drive
+that needs the password. The rest of the screen is dark and does nothing until the dialog closes, and Escape cancels it.
+It stays open behind the lock screen.
 
 The dialog replaces the one of GNOME Shell, and uses the same services: `polkit` for the rights,
-`org.gnome.keyring.SystemPrompter` for the keyring, SSH keys and GnuPG, the secret agent of NetworkManager for VPNs, and
-`org.gtk.MountOperationHandler` for drives that an app opens. While Jamb runs in a window of another desktop, that
+`org.gnome.keyring.SystemPrompter` for the keyring, SSH keys and GnuPG, the secret agent of NetworkManager for networks
+and VPNs, and `org.gtk.MountOperationHandler` for drives that an app opens. While Jamb runs in a window of another desktop, that
 desktop shows its own dialogs. The keyring does not say which app wants a password, so the dialog names only the
 keyring.
 
 Each kind of VPN has a program that knows its questions, such as the one in `NetworkManager-openvpn-gnome`. Jamb needs
 that package too, not only the one without `-gnome`. If a VPN connects by itself, a notification comes first, and a
 click on it opens the dialog. A new password goes to the keyring only after the VPN has connected.
+
+## Networks with an account
+
+Universities and companies often have a Wi-Fi network where each person has a username and a password. The dialog asks
+for both when you click such a network for the first time. The username must have a domain, as in `name@example.org`.
+Jamb sends the password only if an authority that Fedora trusts has signed the certificate of the network, and if the
+certificate belongs to that domain. An access point that only copies the name of the network fails this check.
+
+Some institutions sign their certificate themselves or use another domain in it. Then the dialog says that the
+certificate does not fit, and the installer of the institution has to add the network. The same goes for a network that
+wants a certificate of yours instead of a password. Only an administrator can read why a login failed, so the dialog of
+another user names both possible reasons, the login and the certificate.
+
+The password goes to the keyring, and only your user can use the connection. For a network that an installer added, the
+dialog opens when the password is missing or no longer works, and the password stays where the installer put it. This
+also works for a cable with an account. If such a network connects by itself, a notification comes first, as for a VPN.
 
 ## Drives
 

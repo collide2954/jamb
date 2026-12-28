@@ -1,17 +1,18 @@
 //! The agent of `NetworkManager`, from which it requests the passwords that it does not have itself.
 //!
-//! The keyring has the passwords that only this user can use. The dialog opens only for a tunnel, because the panel for the
-//! network has a field for the password of a Wi-Fi network.
+//! The keyring has the passwords that only this user can use. The dialog opens for a tunnel and for a network with an account.
+//! For the usual password of a Wi-Fi network, the panel for the network has a field.
 
 #![expect(clippy::used_underscore_binding, reason = "The macro of `zbus` uses all arguments")]
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures::channel::oneshot;
 use futures::stream::StreamExt;
-use jamb_status::join::follow_tunnel;
+use jamb_status::join::{self, ACCOUNT, IN_AGENT};
+use jamb_status::networks::{Properties, Settings, get};
 use jamb_status::reason;
 use zbus::message::Header;
 use zbus::{Connection, DBusError, OwnedObjectPath, OwnedVariant, Variant, interface};
@@ -19,12 +20,13 @@ use zbus::{Connection, DBusError, OwnedObjectPath, OwnedVariant, Variant, interf
 use crate::bus::{call, call_bus, follow, is_from};
 use crate::helper::{Form, Helper, Tunnel};
 use crate::keys::Keys;
+use crate::login::{RECENT, Refusal};
 use crate::notice::Notice;
 use crate::talk::{Silence, Talks};
 use crate::wait::{background, unless, wait};
 use crate::wire::{Answer, Field, Fields, Question, Secret, limited};
 
-const NAME: &str = "org.freedesktop.NetworkManager";
+pub const NAME: &str = "org.freedesktop.NetworkManager";
 pub const PATH: &str = "/org/freedesktop/NetworkManager/SecretAgent";
 const MANAGER: &str = "/org/freedesktop/NetworkManager/AgentManager";
 
@@ -36,16 +38,17 @@ const MAY_ASK: u32 = 1;
 const IS_NEW: u32 = 1 << 1;
 const BY_USER: u32 = 1 << 2;
 
-/// The number of `NMSettingSecretFlags` for a password that the agent saves.
-const OWN: u32 = 1;
-
 /// `NetworkManager` waits for two minutes. A dialog that is open for longer would do nothing.
 const PATIENCE: Duration = Duration::from_secs(118);
 
 const TUNNEL: &str = "vpn";
 
-type Properties = HashMap<String, OwnedVariant>;
-type Settings = HashMap<String, Properties>;
+/// The texts of the notification for a connection that starts by itself.
+const TUNNEL_NEEDS_PASSWORD: &str = "This VPN needs a password.";
+const NEEDS_PASSWORD: &str = "This network needs a password.";
+
+/// The name of the button that starts the connection.
+pub const CONNECT: &str = "Connect";
 
 #[derive(Debug, DBusError)]
 #[zbus(prefix = "org.freedesktop.NetworkManager.SecretAgent")]
@@ -62,15 +65,41 @@ pub enum Error {
 /// The requests that wait for their passwords, by the connection and the group of its settings.
 type Requests = Arc<Mutex<HashMap<(String, String), oneshot::Sender<()>>>>;
 
-/// The tunnels that connect with the texts of a dialog, by their number. Each has the names of the fields.
-type Tries = Arc<Mutex<HashMap<String, (Vec<String>, oneshot::Sender<()>)>>>;
+/// The connections that are starting with a password of this agent, by their number.
+type Tries = Arc<Mutex<HashMap<String, Try>>>;
+
+#[derive(Debug)]
+struct Try {
+    /// The names of the fields that the user has filled.
+    names: Vec<String>,
+    start: SystemTime,
+    /// The end of this value ends the thread that follows the connection.
+    end: oneshot::Sender<()>,
+}
+
+/// The passwords for the first login to a network, by the number of its connection. `NetworkManager` receives each one only
+/// once, because it requests it again only after a failure.
+type Loans = Arc<Mutex<HashMap<String, Option<Secret>>>>;
+
+/// The work after the start of a connection.
+#[derive(Debug, Default)]
+struct Plan {
+    names: Vec<String>,
+    /// The passwords for the keyring. Each one has its name and its label.
+    secrets: Vec<(String, String, Secret)>,
+    /// A notification reports a failure, because the dialog has closed the panel for the network.
+    has_report: bool,
+}
 
 #[derive(Clone, Debug)]
 pub struct Agent {
-    talks: Talks,
+    pub talks: Talks,
     keys: Keys,
     requests: Requests,
     tries: Tries,
+    loans: Loans,
+    /// The network with the last report of a wrong certificate, and its time.
+    report: Arc<Mutex<Option<(String, SystemTime)>>>,
 }
 
 /// A request of `NetworkManager` for the passwords in one group of the settings.
@@ -114,7 +143,60 @@ pub async fn serve(bus: Connection, agent: Agent) -> zbus::Result<()> {
 
 impl Agent {
     pub fn new(talks: Talks, keys: Keys) -> Self {
-        Self { talks, keys, requests: Requests::default(), tries: Tries::default() }
+        Self {
+            talks,
+            keys,
+            requests: Requests::default(),
+            tries: Tries::default(),
+            loans: Loans::default(),
+            report: Arc::default(),
+        }
+    }
+
+    /// Has the password of a connection ready for the next request of `NetworkManager`.
+    pub fn lend(&self, id: &str, password: Secret) {
+        let mut loans = self.loans.lock().unwrap_or_else(PoisonError::into_inner);
+        loans.insert(id.to_owned(), Some(password));
+    }
+
+    pub fn take_back(&self, id: &str) {
+        self.loans.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+    }
+
+    /// Returns the password for the first login, or an error if it did not work.
+    fn borrow(&self, request: &Request<'_>) -> Option<Result<Secret, Error>> {
+        let mut loans = self.loans.lock().unwrap_or_else(PoisonError::into_inner);
+        let password = loans.get_mut(&request.id)?.take();
+        Some(password.filter(|_| !request.has(IS_NEW)).ok_or_else(refused))
+    }
+
+    /// Returns the last start of a connection if it has not ended yet. A new request then means that the login failed, because
+    /// `NetworkManager` does not say this.
+    fn last(&self, id: &str) -> Option<Try> {
+        let last = self.tries.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+        last.filter(|last| !last.end.is_canceled())
+    }
+
+    /// Reports that the check of a certificate failed. Another password would not help, so no dialog opens. The panel also
+    /// requests a new password after this failure, and then the same report does not appear twice.
+    pub async fn report_certificate(&self, name: &str) {
+        if !self.has_report(name) {
+            self.notify(name, &format!("{}.", Refusal::Certificate.of_saved())).await;
+        }
+    }
+
+    /// Returns true if the last report was about this network and a short time ago. Then notes a new one.
+    fn has_report(&self, name: &str) -> bool {
+        let now = SystemTime::now();
+        let mut report = self.report.lock().unwrap_or_else(PoisonError::into_inner);
+        let last = report.replace((name.to_owned(), now));
+        last.is_some_and(|(last, time)| last == name && now < time + RECENT)
+    }
+
+    pub async fn notify(&self, name: &str, text: &str) {
+        if let Err(error) = Notice::show(&self.keys.bus, name, text, "").await {
+            eprintln!("Could not show a notification: {error}");
+        }
     }
 
     fn change<T>(
@@ -129,9 +211,11 @@ impl Agent {
         request: &Request<'_>,
         connection: &Settings,
     ) -> Result<Properties, Error> {
-        if request.group == TUNNEL {
-            let details = connection.get(TUNNEL).cloned().unwrap_or_default();
-            return self.find_tunnel(request, &details).await;
+        let details = connection.get(&request.group).cloned().unwrap_or_default();
+        match request.group.as_str() {
+            TUNNEL => return self.find_tunnel(request, &details).await,
+            ACCOUNT => return self.find_account(request, &details).await,
+            _ => {}
         }
         let missing = || Error::NoSecrets("The keyring has no password of this network".into());
         if request.has(IS_NEW) {
@@ -141,9 +225,63 @@ impl Agent {
         if saved.is_empty() {
             return Err(missing());
         }
-        let owned =
-            |(name, secret): (String, Secret)| Ok((name, Variant::from(secret.0).try_into()?));
         saved.into_iter().map(owned).collect()
+    }
+
+    /// Finds the password of a Wi-Fi network or a cable with an account.
+    async fn find_account(
+        &self,
+        request: &Request<'_>,
+        details: &Properties,
+    ) -> Result<Properties, Error> {
+        let (key, label) = account_password(details);
+        let answer = |secret: Secret| Ok(Properties::from([owned((key.to_owned(), secret))?]));
+        if let Some(loan) = self.borrow(request) {
+            return loan.and_then(answer);
+        }
+        let last = self.last(&request.id);
+        let is_again = last.is_some() || request.has(IS_NEW);
+        if !is_again {
+            match self.saved(&request.id, ACCOUNT).await {
+                Ok(mut saved) => {
+                    if let Some(secret) = saved.remove(key) {
+                        self.follow(request, Plan::default());
+                        return answer(secret);
+                    }
+                }
+                Err(error) => eprintln!("Could not read the keyring: {}", reason(&error)),
+            }
+        }
+        // For a cable, the request after a failure does not have the flag for a question.
+        if !request.has(MAY_ASK) && !request.has(IS_NEW) {
+            return Err(Error::NoSecrets("The user has to type a password".into()));
+        }
+        let mut warning = "";
+        if is_again {
+            let refusal = Refusal::since(last.map(|last| last.start)).await;
+            warning = refusal.of_saved();
+            if refusal == Refusal::Certificate {
+                self.report_certificate(&request.name).await;
+                return Err(refused());
+            }
+        }
+        if !request.has(BY_USER) {
+            let words =
+                if is_again { "This network refused the saved password." } else { NEEDS_PASSWORD };
+            self.announce(&request.name, words).await?;
+        }
+        let user = details.get("identity").and_then(text_of).unwrap_or_default();
+        let item = Field { label: label.into(), is_secret: true, ..Field::default() };
+        let question = Fields { text: account_text(&user), items: vec![item], ..Fields::default() };
+        let texts = self.open(&request.name, warning, question).await?;
+        let secret = texts.into_iter().next().unwrap_or_default();
+        let flags = details.get(&format!("{key}-flags"));
+        let is_own = flags.is_some_and(|flags| u32::try_from(flags) == Ok(IN_AGENT));
+        let label = format!("Network secret for {}/{ACCOUNT}/{key}", request.name);
+        let secrets = is_own.then(|| (key.to_owned(), label, secret.clone()));
+        let secrets = secrets.into_iter().collect();
+        self.follow(request, Plan { names: vec![key.into()], secrets, has_report: true });
+        answer(secret)
     }
 
     /// Returns the names and the passwords of a connection in the keyring.
@@ -172,7 +310,7 @@ impl Agent {
         }
         let may_ask = request.has(MAY_ASK);
         if helper.has_window() && may_ask && !request.has(BY_USER) {
-            self.announce(&request.name).await?;
+            self.announce(&request.name, TUNNEL_NEEDS_PASSWORD).await?;
         }
         let tunnel = Tunnel {
             id: request.id.clone(),
@@ -195,7 +333,7 @@ impl Agent {
                 return Err(Error::NoSecrets("The user has to type a password".into()));
             }
             if !request.has(BY_USER) {
-                self.announce(&request.name).await?;
+                self.announce(&request.name, TUNNEL_NEEDS_PASSWORD).await?;
             }
             new = self.ask(request, form).await?;
             all.extend(new.iter().cloned());
@@ -207,7 +345,12 @@ impl Agent {
         });
         if may_ask && !names.is_empty() {
             let end = format!("secret for {}/{}/vpn", request.name, tunnel.service);
-            self.follow(request, names, &end, new);
+            let labeled = |(key, secret)| {
+                let label = format!("VPN {key} {end}");
+                (key, label, secret)
+            };
+            let secrets = new.into_iter().map(labeled).collect();
+            self.follow(request, Plan { names, secrets, has_report: true });
         }
         let all = all.into_iter().map(|(name, secret)| (name, secret.0));
         let all: HashMap<String, String> = all.collect();
@@ -217,69 +360,70 @@ impl Agent {
     /// Opens the dialog, and returns the names of the fields with their texts.
     async fn ask(&self, request: &Request<'_>, form: Form) -> Result<Vec<(String, Secret)>, Error> {
         let (names, mut items): (Vec<String>, Vec<Field>) = form.missing.into_iter().unzip();
-        let last = self.tries.lock().unwrap_or_else(PoisonError::into_inner).remove(&request.id);
-        // The tunnel is still connecting. `NetworkManager` does not say that the server has refused the login.
-        let is_again = last.is_some_and(|(last, end)| last == names && !end.is_canceled());
+        let is_again = self.last(&request.id).is_some_and(|last| last.names == names);
         if let ([field], true) = (items.as_mut_slice(), is_again || request.has(IS_NEW)) {
             field.value = Secret::default();
         }
         let warning = if is_again { "The server refused the login" } else { "" };
-        let question = Question::Fields(Fields {
-            heading: limited(&format!("Connect to “{}”", request.name)),
-            text: limited(&form.text),
-            warning: warning.into(),
-            items,
-            accept: "Connect".into(),
-            ..Fields::default()
-        });
-        match self.talks.start().ask(question).await {
-            Ok(Answer::Fields { texts, .. }) => Ok(names.into_iter().zip(texts).collect()),
+        let question = Fields { text: limited(&form.text), items, ..Fields::default() };
+        let texts = self.open(&request.name, warning, question).await?;
+        Ok(names.into_iter().zip(texts).collect())
+    }
+
+    /// Opens the dialog for a connection with this name, and returns the texts of its fields.
+    async fn open(
+        &self,
+        name: &str,
+        warning: &str,
+        question: Fields,
+    ) -> Result<Vec<Secret>, Error> {
+        let (heading, accept) = (limited(&heading(name)), CONNECT.into());
+        let question = Fields { heading, warning: warning.into(), accept, ..question };
+        match self.talks.start().ask(Question::Fields(question)).await {
+            Ok(Answer::Fields { texts, .. }) => Ok(texts),
             Err(Silence::Replaced) => Err(replaced()),
             Ok(_) | Err(Silence::Refused) => Err(refused()),
         }
     }
 
     /// Asks with a notification first, because the user has not started the connection. The dialog would interrupt the work.
-    async fn announce(&self, name: &str) -> Result<(), Error> {
-        let text = "This VPN needs a password.";
-        let notice = Notice::show(&self.keys.bus, name, text, "Connect").await;
+    async fn announce(&self, name: &str, text: &str) -> Result<(), Error> {
+        let notice = Notice::show(&self.keys.bus, name, text, CONNECT).await;
         let mut notice = notice.map_err(|_| refused())?;
         if notice.is_clicked().await { Ok(()) } else { Err(refused()) }
     }
 
-    /// Follows a tunnel until it has connected. Then it saves the new passwords, because they can be wrong before. The dialog
-    /// has closed the panel for the network, so a notification reports a failure.
-    fn follow(
-        &self,
-        request: &Request<'_>,
-        names: Vec<String>,
-        end: &str,
-        secrets: Vec<(String, Secret)>,
-    ) {
-        let (next, newer) = oneshot::channel();
+    /// Follows a connection until it works. Then it saves the new passwords, because they can be wrong before.
+    fn follow(&self, request: &Request<'_>, plan: Plan) {
+        let (end, newer) = oneshot::channel();
+        let start = SystemTime::now();
         let id = request.id.clone();
         let mut tries = self.tries.lock().unwrap_or_else(PoisonError::into_inner);
-        tries.insert(id.clone(), (names, next));
+        tries.insert(id.clone(), Try { names: plan.names, start, end });
         drop(tries);
-        let (keys, bus) = (self.keys.clone(), request.bus.clone());
+        let (agent, bus) = (self.clone(), request.bus.clone());
         let (path, name) = (request.path.to_owned(), request.name.clone());
-        let end = end.to_owned();
+        let group = request.group.clone();
         background(async move {
-            match unless(newer, follow_tunnel(&bus, &path)).await {
+            match unless(newer, join::follow(&bus, &path)).await {
                 Some(Ok(true)) => {}
                 None | Some(Ok(false)) => return,
                 Some(Err(failure)) => {
-                    let text = format!("{}.", failure.text);
-                    if let Err(error) = Notice::show(&keys.bus, &name, &text, "").await {
-                        eprintln!("Could not show a notification: {error}");
+                    let has_reason = group == ACCOUNT && failure.needs_password;
+                    let text = if has_reason {
+                        Refusal::since(Some(start)).await.of_saved().into()
+                    } else {
+                        failure.text
+                    };
+                    if plan.has_report {
+                        agent.notify(&name, &format!("{text}.")).await;
                     }
                     return;
                 }
             }
-            for (key, secret) in secrets {
-                let label = format!("VPN {key} {end}");
-                let attributes = attributes(&id, TUNNEL, &key);
-                if let Err(error) = keys.save(&label, &attributes, &secret).await {
+            for (key, label, secret) in plan.secrets {
+                let attributes = attributes(&id, &group, &key);
+                if let Err(error) = agent.keys.save(&label, &attributes, &secret).await {
                     eprintln!("Could not save the password of a network: {}", reason(&error));
                 }
             }
@@ -293,6 +437,28 @@ impl Agent {
         }
         Err(Error::PermissionDenied("Only NetworkManager can request a password here".into()))
     }
+}
+
+pub fn heading(name: &str) -> String {
+    format!("Connect to “{name}”")
+}
+
+/// Returns the text of the dialog for a saved account.
+pub fn account_text(user: &str) -> String {
+    if user.is_empty() { String::new() } else { limited(&format!("The username is {user}.")) }
+}
+
+/// Returns the name of the password in the settings of an account, and the label of its field.
+pub fn account_password(details: &Properties) -> (&'static str, &'static str) {
+    let methods: Vec<String> = get(details, "eap").unwrap_or_default();
+    match methods.first().map(String::as_str) {
+        Some("tls") => ("private-key-password", "Password of the private key"),
+        _ => ("password", "Password"),
+    }
+}
+
+fn owned((name, secret): (String, Secret)) -> Result<(String, OwnedVariant), Error> {
+    Ok((name, OwnedVariant::try_from(Variant::from(secret.0))?))
 }
 
 fn refused() -> Error {
@@ -329,7 +495,7 @@ fn texts_of(value: &OwnedVariant) -> Option<HashMap<String, String>> {
 }
 
 fn is_own(flags: &str) -> bool {
-    flags.parse::<u32>().is_ok_and(|flags| flags & OWN != 0)
+    flags.parse::<u32>().is_ok_and(|flags| flags & IN_AGENT != 0)
 }
 
 /// Returns the passwords of a connection that the agent has to save, each with its group and its key.
@@ -338,7 +504,7 @@ fn own_secrets(connection: &Settings) -> Vec<(String, String, Secret)> {
     for (group, values) in connection {
         for (key, value) in values {
             let flags = values.get(&format!("{key}-flags"));
-            if flags.is_some_and(|flags| u32::try_from(flags).is_ok_and(|it| it & OWN != 0))
+            if flags.is_some_and(|flags| u32::try_from(flags).is_ok_and(|it| it & IN_AGENT != 0))
                 && let Some(secret) = text_of(value)
             {
                 own.push((group.clone(), key.clone(), Secret(secret)));
@@ -433,6 +599,16 @@ impl Agent {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_certificate_has_the_password_of_its_key() {
+        let details = |method: &str| {
+            Properties::from([("eap".into(), owned(Variant::from(vec![method.to_owned()])))])
+        };
+        assert_eq!(account_password(&details("tls")).0, "private-key-password");
+        assert_eq!(account_password(&details("peap")).0, "password");
+        assert_eq!(account_password(&Properties::new()).0, "password");
+    }
+
     fn owned(value: Variant<'_>) -> OwnedVariant {
         value.try_into().unwrap()
     }
@@ -447,7 +623,7 @@ mod tests {
     fn the_agent_saves_only_its_own_passwords() {
         let wifi = Properties::from([
             ("psk".into(), owned("one".into())),
-            ("psk-flags".into(), owned(OWN.into())),
+            ("psk-flags".into(), owned(IN_AGENT.into())),
             ("leap-password".into(), owned("two".into())),
             ("leap-password-flags".into(), owned(0_u32.into())),
             ("key-mgmt".into(), owned("wpa-psk".into())),

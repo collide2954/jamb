@@ -19,7 +19,7 @@ const ABOVE: &str = "/org/freedesktop";
 pub(crate) const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
-const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
+pub(crate) const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
 pub(crate) const PROFILE: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 
 /// The time in which more changes can follow the first one, so that one report is enough for all of them.
@@ -31,7 +31,9 @@ const SEARCH: Duration = Duration::from_secs(10);
 /// The page that opens the login of a network, if the program does not name one.
 const PAGE: &str = "http://nmcheck.gnome.org";
 
-pub(crate) type Properties = HashMap<String, OwnedVariant>;
+pub type Properties = HashMap<String, OwnedVariant>;
+/// The settings of a connection, in groups.
+pub type Settings = HashMap<String, Properties>;
 pub(crate) type Objects = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -83,6 +85,8 @@ pub enum Security {
     NewPassword,
     /// An account with a name, as in a company or a university.
     Account,
+    /// A certificate of the user instead of a password.
+    Certificate,
     /// A method that is not safe, and that Fedora does not support.
     Old,
 }
@@ -217,21 +221,21 @@ async fn read_profiles(connection: &Connection, paths: &HashSet<OwnedObjectPath>
 }
 
 /// Reads the settings of a saved connection, without its passwords.
-pub(crate) async fn read_settings(
+pub async fn read_settings(
     connection: &Connection,
     path: &OwnedObjectPath,
-) -> zbus::Result<HashMap<String, Properties>> {
+) -> zbus::Result<Settings> {
     let reply =
         connection.call_method(Some(PROGRAM), path, Some(PROFILE), "GetSettings", &()).await?;
     reply.body().deserialize()
 }
 
 /// Returns a property, or nothing if it is missing or has another type.
-pub(crate) fn get<T: TryFrom<OwnedVariant>>(properties: &Properties, name: &str) -> Option<T> {
+pub fn get<T: TryFrom<OwnedVariant>>(properties: &Properties, name: &str) -> Option<T> {
     T::try_from(properties.get(name)?.clone()).ok()
 }
 
-fn profile(path: OwnedObjectPath, settings: &HashMap<String, Properties>) -> Option<Profile> {
+fn profile(path: OwnedObjectPath, settings: &Settings) -> Option<Profile> {
     let general = settings.get("connection")?;
     let wireless = settings.get("802-11-wireless");
     let method: Option<String> =
@@ -246,7 +250,8 @@ fn profile(path: OwnedObjectPath, settings: &HashMap<String, Properties>) -> Opt
             Some("owe") => Security::Encrypted,
             Some("wpa-psk") => Security::Password,
             Some("sae") => Security::NewPassword,
-            Some("wpa-eap" | "wpa-eap-suite-b-192") => Security::Account,
+            Some("wpa-eap") => Security::Account,
+            Some("wpa-eap-suite-b-192") => Security::Certificate,
             Some(_) => Security::Old,
         },
         used: get(general, "timestamp").unwrap_or(0),
@@ -392,7 +397,10 @@ fn points(
 fn fits(profile: Security, network: Security) -> bool {
     // The access point of a network with a password can accept the old and the new method.
     let password = [Security::Password, Security::NewPassword];
-    profile == network || (password.contains(&profile) && password.contains(&network))
+    // It can also accept both methods for a company.
+    let company = [Security::Account, Security::Certificate];
+    let has_both = |group: [Security; 2]| group.contains(&profile) && group.contains(&network);
+    profile == network || has_both(password) || has_both(company)
 }
 
 fn security(point: &Properties) -> Security {
@@ -400,7 +408,8 @@ fn security(point: &Properties) -> Security {
     let methods = flags("WpaFlags") | flags("RsnFlags");
     // The numbers are those of NM80211ApSecurityFlags and NM80211ApFlags.
     match methods {
-        _ if methods & 0x2200 != 0 => Security::Account,
+        _ if methods & 0x200 != 0 => Security::Account,
+        _ if methods & 0x2000 != 0 => Security::Certificate,
         _ if methods & 0x100 != 0 => Security::Password,
         _ if methods & 0x400 != 0 => Security::NewPassword,
         _ if methods & 0x800 != 0 => Security::Encrypted,
@@ -525,7 +534,7 @@ mod tests {
             (0x400, Security::NewPassword),
             (0x800, Security::Encrypted),
             (0x200, Security::Account),
-            (0x2000, Security::Account),
+            (0x2000, Security::Certificate),
         ] {
             let networks = networks(&objects(&[("Name", 50, methods)]), &[]);
             assert_eq!(networks.wifi.unwrap().points[0].security, expected, "{methods:x}");

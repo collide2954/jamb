@@ -54,6 +54,14 @@ impl Talk {
         }
     }
 
+    /// Waits until the user closes the dialog while the program uses the last answer.
+    pub async fn closed(&self) {
+        let (closed, end) = oneshot::channel();
+        let _ = self.events.unbounded_send(Event::Follow { talk: self.number, closed });
+        // The talk itself can also have ended, but then its owner no longer waits here.
+        let _ = end.await;
+    }
+
     /// Ends the talk before its value ends, also while a question waits for its answer.
     pub fn end(&self) {
         let _ = self.events.unbounded_send(Event::HangUp(self.number));

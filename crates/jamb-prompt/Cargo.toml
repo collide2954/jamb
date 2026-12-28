@@ -1,6 +1,6 @@
 [package]
 name = "jamb-prompt"
-description = "The password dialog of Jamb for the keyring and for administrator rights"
+description = "The password dialog of Jamb for the keyring, administrator rights, networks and drives"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

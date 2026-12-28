@@ -141,8 +141,9 @@ Recommends:     udisks2
 
 %description prompt
 The dialog asks for a password when a program needs the rights of an
-administrator, or a password of the keyring, of an SSH key, of GnuPG, of a VPN
-or of an encrypted drive. It also mounts the drives that the user plugs in.
+administrator, or a password of the keyring, of an SSH key, of GnuPG, of a VPN,
+of a network with an account or of an encrypted drive. It also mounts the drives
+that the user plugs in.
 
 %prep
 %autosetup -a1

@@ -19,6 +19,7 @@ use zbus::Connection;
 use zbus::connection::Builder;
 
 use crate::DIALOG;
+use crate::accounts;
 use crate::bus::{call_bus, follow};
 use crate::drives::{self, Desk};
 use crate::exchange::Key;
@@ -51,6 +52,11 @@ pub enum Event {
         talk: u64,
         question: Question,
         answer: oneshot::Sender<Option<Answer>>,
+    },
+    /// Reports to a part of this program when the user closes the dialog of a talk during a check.
+    Follow {
+        talk: u64,
+        closed: oneshot::Sender<()>,
     },
     /// The talk with this number has ended.
     HangUp(u64),
@@ -130,6 +136,8 @@ struct Agent {
     rights: HashMap<String, oneshot::Sender<bool>>,
     /// The questions of the talks that wait for their answer.
     talks: HashMap<u64, oneshot::Sender<Option<Answer>>>,
+    /// The talks whose dialog must not close unseen.
+    closings: HashMap<u64, oneshot::Sender<()>>,
     clients: Vec<(Client, Session)>,
     /// The clients whose end the program follows.
     followed: HashSet<String>,
@@ -141,7 +149,7 @@ pub fn run() -> Result<()> {
         let talks = Talks::new(events.clone());
         let keys = connect_desk(&talks).await?;
         let networks = network::Agent::new(talks.clone(), keys.clone());
-        let system = connect_system(events.clone(), networks).await;
+        let system = connect_system(events.clone(), networks.clone()).await;
         if let Err(error) = &system {
             eprintln!("No program can get the rights of an administrator: {error:#}");
         }
@@ -156,6 +164,9 @@ pub fn run() -> Result<()> {
         let name = session.request_name(prompter::NAME).await;
         name.context("Could not offer the service for the keyring")?;
         if let Some(system) = system.clone() {
+            if let Err(error) = accounts::serve(&keys.bus, system.clone(), networks).await {
+                eprintln!("Could not offer the service for the accounts of networks: {error}");
+            }
             start_drives(Desk { system, keys, talks });
         }
         let program = env::current_exe().context("The path of the program is missing")?;
@@ -229,6 +240,7 @@ impl Agent {
             dialog: None,
             rights: HashMap::new(),
             talks: HashMap::new(),
+            closings: HashMap::new(),
             clients: Vec::new(),
             followed: HashSet::new(),
         }
@@ -265,8 +277,16 @@ impl Agent {
                 self.talks.insert(talk, answer);
                 self.queue.say(talk, question);
             }
+            Event::Follow { talk, closed } => {
+                if self.queue.is_closed(talk) {
+                    let _ = closed.send(());
+                } else {
+                    self.closings.insert(talk, closed);
+                }
+            }
             Event::HangUp(talk) => {
                 self.talks.remove(&talk);
+                self.closings.remove(&talk);
                 self.queue.hang_up(talk);
             }
             Event::Answer(number, answer) => self.queue.answer(number, answer),
@@ -383,6 +403,11 @@ impl Agent {
             Work::Tell(talk, answer) => {
                 if let Some(waiting) = self.talks.remove(&talk) {
                     let _ = waiting.send(answer);
+                }
+            }
+            Work::Leave(talk) => {
+                if let Some(closed) = self.closings.remove(&talk) {
+                    let _ = closed.send(());
                 }
             }
             Work::Reply(client, reply) => {

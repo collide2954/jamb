@@ -3,6 +3,7 @@
 //! One process always runs, and receives the requests of polkit, the keyring, networks and apps. It also mounts the drives
 //! that the user plugs in. It starts this program again for each dialog.
 
+mod accounts;
 mod agent;
 mod bus;
 mod check;
@@ -11,6 +12,7 @@ mod drives;
 mod exchange;
 mod helper;
 mod keys;
+mod login;
 mod mounts;
 mod network;
 mod notice;
