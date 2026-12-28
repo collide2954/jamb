@@ -19,6 +19,8 @@ pub const BLUE: Color = [0x20, 0x30, 0xd0];
 
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
+const INSTALLED: &str = "/usr/bin/jamb-compositor";
+
 /// The flag `O_NONBLOCK` of Linux.
 const NONBLOCK: i32 = 0o4000;
 
@@ -52,7 +54,16 @@ impl Desktop {
 
     /// Starts the installed compositor with the installed bar and notifications.
     pub fn start_installed(width: u32, height: u32, appearance: &str) -> Self {
-        Self::run(Process::new("/usr/bin/jamb-compositor"), (width, height), appearance, "")
+        Self::run(Process::new(INSTALLED), (width, height), appearance, "")
+    }
+
+    /// Starts the installed desktop with a file for the messages of all its programs.
+    pub fn start_installed_with_log(size: (u32, u32), appearance: &str, log: File) -> Self {
+        let mut process = Process::new(INSTALLED);
+        // A click on Power off must not reach the computer.
+        process.env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/dev/null");
+        process.stdout(log.try_clone().unwrap()).stderr(log);
+        Self::run(process, size, appearance, "")
     }
 
     fn run(
@@ -101,16 +112,23 @@ impl Desktop {
         folder: &Path,
         (width, height): (u32, u32),
     ) -> (Child, Sender, Receiver<State>) {
+        // The installed compositor has the other programs of Jamb.
+        if process.get_program() != INSTALLED {
+            process
+                // The tests open the window of the launcher themselves.
+                .env("JAMB_LAUNCHER", "/usr/bin/true")
+                .env(
+                    "JAMB_CONTROLS",
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/panel.sh"),
+                )
+                // The program for the lock screen waits for the test, which opens its window.
+                .env("JAMB_LOCK", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/lock.sh"));
+        }
         let process = process
             .args(["--headless", &format!("{width}x{height}")])
             .env("XDG_RUNTIME_DIR", folder)
             .env("XDG_CONFIG_HOME", folder.join("config"))
             .env("XDG_DATA_HOME", folder.join("data"))
-            // The tests open the window of the launcher themselves.
-            .env("JAMB_LAUNCHER", "/usr/bin/true")
-            .env("JAMB_CONTROLS", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/panel.sh"))
-            // The program for the lock screen waits for the test, which opens its window.
-            .env("JAMB_LOCK", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/lock.sh"))
             .env("JAMB_TEST", folder)
             // A test must not change the volume of the computer.
             .env("PATH", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/desktop/bin:/usr/bin:/bin"))
@@ -140,15 +158,16 @@ impl Desktop {
     /// Returns the name and the process of the compositor and of each component that it has started, by name.
     pub fn programs(&self) -> Vec<(String, u32)> {
         let compositor = self.process.id();
-        let children =
-            fs::read_to_string(format!("/proc/{compositor}/task/{compositor}/children")).unwrap();
+        let children = format!("/proc/{compositor}/task/{compositor}/children");
+        let children = fs::read_to_string(children).unwrap_or_default();
         let children = children.split_whitespace().map(|process| process.parse().unwrap());
+        // A component can end at any time.
         let named = |process: u32| {
-            let program = fs::read_link(format!("/proc/{process}/exe")).unwrap();
-            (program.file_name().unwrap().to_string_lossy().into_owned(), process)
+            let program = fs::read_link(format!("/proc/{process}/exe")).ok()?;
+            Some((program.file_name()?.to_string_lossy().into_owned(), process))
         };
         let mut programs: Vec<(String, u32)> =
-            std::iter::once(compositor).chain(children).map(named).collect();
+            std::iter::once(compositor).chain(children).filter_map(named).collect();
         programs.sort();
         programs
     }
@@ -180,6 +199,23 @@ impl Desktop {
                 Err(error) => panic!("{error}, and the last state is {:#?}", self.state),
             }
         }
+    }
+
+    /// Returns the last state without a wait.
+    pub fn latest(&mut self) -> State {
+        if let Some(state) = self.states.try_iter().last() {
+            self.state = Some(state);
+        }
+        self.state.clone().unwrap()
+    }
+
+    /// The result is false after the end of the compositor.
+    pub fn try_send(&mut self, command: &Command) -> bool {
+        self.sender.send(command).is_ok()
+    }
+
+    pub fn runs(&mut self) -> bool {
+        self.process.try_wait().unwrap().is_none()
     }
 
     pub fn send(&mut self, command: &Command) {

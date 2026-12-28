@@ -7,6 +7,7 @@ mod desktop;
 mod memory;
 mod monitors;
 mod notices;
+mod random;
 mod viewer;
 mod x11;
 

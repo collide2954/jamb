@@ -93,7 +93,7 @@ fn settled(desktop: &Desktop, prompt: &Prompt) -> Vec<(String, u64)> {
 /// Returns the memory of a process in bytes. Processes that share a page have an equal part of it each.
 ///
 /// The buffers of the windows belong to the apps, so they do not count. Their copies for drawing do.
-fn memory(process: u32) -> u64 {
+pub fn memory(process: u32) -> u64 {
     let maps = fs::read_to_string(format!("/proc/{process}/smaps")).unwrap();
     let mut counts = true;
     let mut kibibytes = 0;

@@ -45,6 +45,21 @@ The compositor, the bar, the notifications and the program that waits for passwo
 with ten open windows. `packaging/installed.sh PACKAGES` installs the packages in the container and measures this. It also
 tests the cards of short notifications. CI runs it for each commit.
 
+## Test with random input
+
+Some faults need two events at almost the same time, such as a click on a window that is just closing. A test finds them
+with random clicks, keys, apps, monitors and notifications for the installed packages:
+
+```bash
+podman run --rm --init -v "$PWD:/source:z" -v "$PWD/packages:/packages:z" -e CARGO_TARGET_DIR=/source/target \
+  -e JAMB_SEED=1 -e JAMB_MINUTES=30 jamb-build /source/packaging/installed.sh /packages random
+```
+
+It fails if a program of Jamb crashes, if the compositor draws nothing, if the password does not open the lock screen, or
+if something stays on the screen after the end of all apps. The folder `target/tmp/random-SEED` then has the list of
+actions with their times, and the messages of all programs. Another seed gives other actions. The same seed does not
+repeat a run exactly, because the programs do not always answer at the same speed. CI does not run this test.
+
 ## Try it in a window
 
 Jamb also runs as a window of another desktop. A toolbox is enough for this, so the system itself does not change:

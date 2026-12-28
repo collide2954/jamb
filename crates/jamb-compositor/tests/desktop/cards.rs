@@ -13,7 +13,7 @@ const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
 /// Shows a notification and returns its number, or nothing before the service exists.
-fn show(bus: &Connection, title: &str) -> Option<u32> {
+pub fn show(bus: &Connection, title: &str) -> Option<u32> {
     let hints = HashMap::<&str, Variant<'_>>::new();
     let body = ("Test", 0_u32, "", title, "Text", Vec::<&str>::new(), hints, -1);
     let answer = block_on(bus.call_method(Some(NAME), PATH, Some(NAME), "Notify", &body)).ok()?;
