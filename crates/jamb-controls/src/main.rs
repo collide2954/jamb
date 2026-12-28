@@ -2,6 +2,7 @@
 //! with the panel.
 
 mod change;
+mod network;
 mod power;
 mod row;
 mod sound;
@@ -13,7 +14,8 @@ use std::time::Duration;
 use std::{env, thread};
 
 use anyhow::{Context, Result};
-use futures::channel::{mpsc, oneshot};
+use futures::channel::mpsc::{self, UnboundedSender};
+use futures::channel::oneshot;
 use futures::stream::{self, Stream, StreamExt};
 use futures::{FutureExt, select_biased};
 use iced::keyboard::{self, Key, key::Named};
@@ -25,10 +27,12 @@ use jamb_look::{Colors, PANEL_WIDTH, colors};
 use jamb_sound::Sound;
 use jamb_status::battery::{self, Battery};
 use jamb_status::light;
+use jamb_status::networks::{self, Networks};
 use jamb_status::power::Power;
 use jamb_widgets::paint;
 
 use crate::change::{Change, Report};
+use crate::network::{Field, Outcome, Step};
 use crate::power::Question;
 use crate::row::{End, Row, Shape, Target};
 
@@ -44,8 +48,12 @@ struct Controls {
     sender: Sender,
     changes: Changes<Change>,
     state: State,
+    /// The messages of a thread with a change of the network.
+    reports: UnboundedSender<Message>,
     sound: Option<Sound>,
     facts: power::Facts,
+    networks: Option<Networks>,
+    field: Option<Field>,
     rows: Vec<Row>,
     /// The levels that the user has just changed. The services report them a moment later.
     held: Vec<(Target, u8)>,
@@ -64,7 +72,10 @@ enum Message {
     Sound(Sound),
     Battery(Option<Battery>),
     Power(Power),
+    Networks(Networks),
     Report(Report),
+    /// A change of the network has ended.
+    Outcome(Outcome),
     Press(Press),
     /// The user has clicked a row.
     Click(Target),
@@ -72,6 +83,10 @@ enum Message {
     Scroll(f32),
     Cancel,
     Confirm,
+    Password(String),
+    ShowPassword,
+    /// The user has typed the password.
+    Join,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,11 +115,12 @@ fn main() -> Result<()> {
     let states = jamb_widgets::listen(states, |state| state.map_or(Message::End, Message::State));
     let (changes, receiver) = channel();
     let (reports, reported) = mpsc::unbounded();
+    let sent = reports.clone();
     thread::spawn(move || {
-        change::run(&receiver, |report| _ = reports.unbounded_send(Message::Report(report)));
+        change::run(&receiver, |report| _ = sent.unbounded_send(Message::Report(report)));
     });
 
-    let mut controls = Controls::new(panel, sender, changes, state);
+    let mut controls = Controls::new(panel, sender, changes, reports, state);
     let sources = [states.boxed(), reported.boxed(), sources(panel)];
     let mut messages: Messages = stream::select_all(sources).boxed();
     zbus::block_on(controls.read(&mut messages));
@@ -140,6 +156,7 @@ fn is_open(panel: Panel, state: &State) -> bool {
 fn sources(panel: Panel) -> Messages {
     match panel {
         Panel::Clock => stream::empty().boxed(),
+        Panel::Network => networks::watch().map(Message::Networks).boxed(),
         Panel::Sound => jamb_sound::watch().map(Message::Sound).boxed(),
         Panel::Power => {
             let power = jamb_status::power::watch().map(Message::Power);
@@ -149,10 +166,14 @@ fn sources(panel: Panel) -> Messages {
 }
 
 /// Reads the keys. A list uses the same ones as the launcher.
-fn shortcut(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+fn shortcut(event: Event, status: event::Status, _window: window::Id) -> Option<Message> {
     let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
         return None;
     };
+    // The password field uses all other keys that it accepts.
+    if status == event::Status::Captured && key != Key::Named(Named::Escape) {
+        return None;
+    }
     let press = match key.as_ref() {
         Key::Named(Named::ArrowDown) => Press::Step(1),
         Key::Named(Named::ArrowUp) => Press::Step(-1),
@@ -178,14 +199,23 @@ async fn wait(time: Duration) {
 }
 
 impl Controls {
-    fn new(panel: Panel, sender: Sender, changes: Changes<Change>, state: State) -> Self {
+    fn new(
+        panel: Panel,
+        sender: Sender,
+        changes: Changes<Change>,
+        reports: UnboundedSender<Message>,
+        state: State,
+    ) -> Self {
         let mut controls = Self {
             panel,
             sender,
             changes,
             state,
+            reports,
             sound: None,
             facts: power::Facts::default(),
+            networks: None,
+            field: None,
             rows: Vec::new(),
             held: Vec::new(),
             selected: None,
@@ -216,6 +246,7 @@ impl Controls {
     const fn is_complete(&self) -> bool {
         match self.panel {
             Panel::Clock => true,
+            Panel::Network => self.networks.is_some(),
             Panel::Sound => self.sound.is_some(),
             Panel::Power => self.facts.power.is_some() && self.facts.battery.is_some(),
         }
@@ -224,6 +255,7 @@ impl Controls {
     fn title(&self) -> String {
         match self.panel {
             Panel::Clock => "Notifications",
+            Panel::Network => "Network",
             Panel::Sound => "Sound",
             Panel::Power => "Power",
         }
@@ -275,15 +307,32 @@ impl Controls {
             Message::Sound(sound) => self.sound = Some(sound),
             Message::Battery(battery) => self.facts.battery = battery,
             Message::Power(power) => self.facts.power = Some(power),
+            Message::Networks(mut networks) => {
+                if let Some(old) = &self.networks {
+                    network::keep_order(old, &mut networks);
+                }
+                self.networks = Some(networks);
+            }
             Message::Report(Report::Failed(error)) => self.error = Some(error),
             Message::Report(Report::Settled) => {
                 self.held.clear();
                 self.facts.light = light::read();
             }
-            Message::Press(press) => return self.press(press),
+            Message::Outcome(outcome) => {
+                let task = self.end_change(outcome);
+                self.read_rows();
+                return task;
+            }
+            Message::Press(press) => {
+                let task = self.press(press);
+                self.read_rows();
+                return task;
+            }
             Message::Click(target) => {
                 self.selected = None;
-                return self.run(target);
+                let task = self.run(target);
+                self.read_rows();
+                return task;
             }
             Message::Level(target, percent) => {
                 self.selected = None;
@@ -292,6 +341,20 @@ impl Controls {
             Message::Scroll(offset) => self.offset = offset,
             Message::Cancel => self.question = None,
             Message::Confirm => return self.confirm(),
+            Message::Password(password) => {
+                if let Some(field) = &mut self.field {
+                    field.password = password;
+                    field.problem = None;
+                }
+            }
+            Message::ShowPassword => {
+                if let Some(field) = &mut self.field {
+                    field.is_shown = !field.is_shown;
+                }
+                self.read_rows();
+                return operation::focus(view::FIELD);
+            }
+            Message::Join => self.join(),
         }
         self.read_rows();
         Task::none()
@@ -300,6 +363,7 @@ impl Controls {
     fn read_rows(&mut self) {
         self.rows = match self.panel {
             Panel::Clock => Vec::new(),
+            Panel::Network => network::rows(self.networks.as_ref(), self.field.as_ref()),
             Panel::Sound => sound::rows(self.sound.as_ref()),
             Panel::Power => power::rows(&self.facts, &self.state),
         };
@@ -328,7 +392,6 @@ impl Controls {
                     && let Some(level) = self.level(target)
                 {
                     self.set_level(target, next(level, by));
-                    self.read_rows();
                 }
             }
             Press::Accept => {
@@ -336,12 +399,18 @@ impl Controls {
                     return self.run(target);
                 }
             }
+            // The first Escape closes only the field.
+            Press::Close if self.has_open_field() => self.field = None,
             Press::Close => return iced::exit(),
         }
         Task::none()
     }
 
     fn step(&mut self, by: isize) -> Task<Message> {
+        if self.has_open_field() {
+            self.field = None;
+            self.read_rows();
+        }
         self.selected = row::step(&self.rows, self.selected, by);
         let Some(target) = self.selected else {
             return Task::none();
@@ -414,8 +483,92 @@ impl Controls {
             Target::Lock => return self.send(&Command::Run { action: "lock".into() }),
             Target::Suspend => self.change(Change::Suspend),
             Target::End(end) => self.question = Some(Question::new(end)),
+            Target::Page
+            | Target::Wifi
+            | Target::Point(_)
+            | Target::Cable(_)
+            | Target::Tunnel(_) => return self.run_network(target),
         }
         Task::none()
+    }
+
+    fn has_open_field(&self) -> bool {
+        self.field.as_ref().is_some_and(|field| !field.waits)
+    }
+
+    fn run_network(&mut self, target: Target) -> Task<Message> {
+        let Some(networks) = &self.networks else {
+            return Task::none();
+        };
+        let step = network::step(networks, target);
+        let open = self.field.take_if(|field| !field.waits);
+        match step {
+            Step::Run(change) => self.change_network(change),
+            // Another click on the same row closes the field.
+            Step::Ask(id) if open.is_some_and(|field| field.id == id) => {}
+            Step::Ask(id) => return self.ask(Field { id, ..Field::default() }),
+            Step::Refuse(reason) => self.error = Some(reason.into()),
+            Step::Browse(page) => {
+                let program = vec!["xdg-open".into(), page];
+                return self.send(&Command::Start { app: "network-login".into(), program });
+            }
+            Step::Nothing => {}
+        }
+        Task::none()
+    }
+
+    /// Opens the password field, and moves it into the visible part.
+    fn ask(&mut self, field: Field) -> Task<Message> {
+        self.field = Some(field);
+        self.read_rows();
+        self.offset = row::reveal_field(&self.rows, self.offset);
+        let offset = AbsoluteOffset { x: 0.0, y: self.offset };
+        Task::batch([operation::focus(view::FIELD), operation::scroll_to(view::ROWS, offset)])
+    }
+
+    /// Runs a change in a thread of its own, because it can take a minute and the user can end it before.
+    fn change_network(&self, change: network::Change) {
+        let reports = self.reports.clone();
+        thread::spawn(move || {
+            let _ = reports.unbounded_send(Message::Outcome(change.apply()));
+        });
+    }
+
+    /// Connects with the password in the field.
+    fn join(&mut self) {
+        self.error = None;
+        let (Some(networks), Some(field)) = (&self.networks, &mut self.field) else {
+            return;
+        };
+        let Some(point) = network::point(networks, field.id) else {
+            self.error = Some("The network is out of range".into());
+            return;
+        };
+        field.problem = network::problem(point.security, &field.password).map(Into::into);
+        if field.problem.is_none() {
+            field.waits = true;
+            let change =
+                network::Change::Wifi(Box::new(point.clone()), Some(field.password.clone()));
+            self.change_network(change);
+        }
+    }
+
+    fn end_change(&mut self, outcome: Outcome) -> Task<Message> {
+        let waiting = self.field.take_if(|field| field.waits && Some(field.id) == outcome.network);
+        let Some(failure) = outcome.failure else {
+            return Task::none();
+        };
+        match outcome.network {
+            // A field of another network is open.
+            Some(id) if failure.needs_password && self.field.is_none() => {
+                let field = waiting.unwrap_or_default();
+                self.ask(Field { id, problem: Some(failure.text), waits: false, ..field })
+            }
+            _ => {
+                self.error = Some(format!("{}: {}", outcome.name, failure.text));
+                Task::none()
+            }
+        }
     }
 
     fn confirm(&mut self) -> Task<Message> {
@@ -435,7 +588,7 @@ impl Controls {
         let windows = self.state.windows.len();
         let content = match &self.question {
             Some(question) => view::question(question, power::consequence(windows), colors),
-            None => view::rows(&self.rows, self.selected, colors),
+            None => view::rows(&self.rows, self.selected, self.field.as_ref(), colors),
         };
         view::with_error(content, self.error.as_deref(), colors)
     }

@@ -18,7 +18,7 @@ permits forks.
 | `jamb-apps` | The apps on the computer, from their desktop files |
 | `jamb-compositor` | The compositor on Smithay |
 | `jamb-bar` | The bar with the workspaces, the window names, the sound, the battery and the clock |
-| `jamb-controls` | The panels for the sound and for the power with the screen |
+| `jamb-controls` | The panels for the network, for the sound, and for the power with the screen |
 | `jamb-sound` | The sound devices and the apps that play, from PipeWire |
 | `jamb-status` | The battery, the power mode, the brightness, the network and the music |
 | `jamb-launcher` | The launcher, the window list and the key list |
@@ -60,6 +60,8 @@ the toolbox. The account there has no password, so any text opens the lock scree
 A click on an icon in the bar opens its panel. The arrow keys move in it and change a level by 5%, Enter does the
 selected row, and Escape closes the panel.
 
+- **Network:** the cable, the saved VPN connections and the Wi-Fi networks. A click connects or disconnects one, and a
+  field for the password opens below a new network. If the network has a login page, the first row opens it.
 - **Sound:** the volume, the output and the microphone, and the volume of each app that plays.
 - **Power:** the battery, the brightness and the power mode, and the switches for the dark colors and for a screen that
   stays on. Lock, suspend, log out, restart and power off are below them.

@@ -22,6 +22,14 @@ pub enum Target {
     Lock,
     Suspend,
     End(End),
+    /// The login page of a network.
+    Page,
+    /// The switch for the Wi-Fi radio.
+    Wifi,
+    /// A Wi-Fi network by its number.
+    Point(u64),
+    Cable(u64),
+    Tunnel(u64),
 }
 
 /// An action that closes all apps.
@@ -70,6 +78,19 @@ pub enum Shape {
         name: &'static str,
         keys: String,
     },
+    /// A connection that a click starts or ends.
+    Place {
+        icon: Icon,
+        name: String,
+        detail: &'static str,
+        chosen: bool,
+        /// It needs a password that is not saved.
+        locked: bool,
+    },
+    /// The field for a password.
+    Field,
+    /// The reason why a password did not work, below the field.
+    Problem(String),
 }
 
 impl Shape {
@@ -84,9 +105,22 @@ impl Shape {
 }
 
 impl Row {
+    /// Inserts a line between groups, and leaves the empty ones out.
+    pub fn groups(groups: impl IntoIterator<Item = Vec<Self>>) -> Vec<Self> {
+        let mut rows = Vec::new();
+        for group in groups.into_iter().filter(|group| !group.is_empty()) {
+            if !rows.is_empty() {
+                rows.push(Shape::Line.alone());
+            }
+            rows.extend(group);
+        }
+        rows
+    }
+
     pub const fn height(&self) -> f32 {
         match self.shape {
             Shape::Line => LINE + 2.0 * SPACE_INSIDE,
+            Shape::Field => ROW_HEIGHT + 2.0 * SPACE_INSIDE,
             _ => ROW_HEIGHT,
         }
     }
@@ -102,6 +136,11 @@ pub fn height(rows: &[Row]) -> f32 {
     top(rows, rows.len()).clamp(ROW_HEIGHT, LONGEST)
 }
 
+/// Whether the list has more rows than the panel can show.
+pub fn scrolls(rows: &[Row]) -> bool {
+    top(rows, rows.len()) > LONGEST
+}
+
 /// Returns the offset at which a row is completely visible, as near as possible to the present one.
 pub fn reveal(rows: &[Row], target: Target, offset: f32) -> f32 {
     let Some(index) = rows.iter().position(|row| row.target == Some(target)) else {
@@ -111,6 +150,16 @@ pub fn reveal(rows: &[Row], target: Target, offset: f32) -> f32 {
     // The headings above the first row have no other way back to the screen.
     let top = if first == Some(index) { 0.0 } else { top(rows, index) };
     offset.max(self::top(rows, index + 1) - height(rows)).min(top)
+}
+
+/// Returns the offset at which the password field, its network and the reason below it are visible.
+pub fn reveal_field(rows: &[Row], offset: f32) -> f32 {
+    let Some(index) = rows.iter().position(|row| matches!(row.shape, Shape::Field)) else {
+        return offset;
+    };
+    let is_problem = rows.get(index + 1).is_some_and(|row| matches!(row.shape, Shape::Problem(_)));
+    let end = top(rows, index + 1 + usize::from(is_problem));
+    offset.max(end - height(rows)).min(top(rows, index.saturating_sub(1)))
 }
 
 /// Returns the target of the next row that has one. The selection stops at both ends.

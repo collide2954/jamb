@@ -57,14 +57,7 @@ pub fn rows(facts: &Facts, state: &State) -> Vec<Row> {
         action("Power off", String::new()).with(Target::End(End::PowerOff)),
     ]);
 
-    let mut rows = Vec::new();
-    for group in groups.into_iter().filter(|group| !group.is_empty()) {
-        if !rows.is_empty() {
-            rows.push(Shape::Line.alone());
-        }
-        rows.extend(group);
-    }
-    rows
+    Row::groups(groups)
 }
 
 fn mode_row(mode: Mode, power: &Power) -> Row {
@@ -157,6 +150,7 @@ mod tests {
             Shape::Choice { name, chosen, .. } => format!("{name} {chosen}"),
             Shape::Switch { name, on, .. } => format!("{name} {on}"),
             Shape::Action { name, keys } => format!("{name} {keys}"),
+            other => format!("{other:?}"),
         };
         rows.iter().map(name).collect()
     }

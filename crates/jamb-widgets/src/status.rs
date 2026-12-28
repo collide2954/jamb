@@ -20,11 +20,18 @@ pub const fn network(network: Network) -> Icon {
         Network::Disconnected => Icon::WifiOff,
         Network::Connecting => Icon::WifiSync,
         Network::Wired => Icon::EthernetPort,
-        Network::Wireless(0..25) => Icon::WifiZero,
-        Network::Wireless(25..50) => Icon::WifiLow,
-        Network::Wireless(50..75) => Icon::WifiHigh,
-        Network::Wireless(_) => Icon::Wifi,
+        Network::Wireless(percent) => strength(percent),
         Network::Other => Icon::Smartphone,
+    }
+}
+
+/// The icon for the signal of a Wi-Fi network in percent.
+pub const fn strength(percent: u8) -> Icon {
+    match percent {
+        0..25 => Icon::WifiZero,
+        25..50 => Icon::WifiLow,
+        50..75 => Icon::WifiHigh,
+        _ => Icon::Wifi,
     }
 }
 

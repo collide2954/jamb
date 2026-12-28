@@ -1,8 +1,8 @@
 //! The look of a panel.
 
 use iced::widget::text::Wrapping;
-use iced::widget::{Column, button, column, container, row, space, text};
-use iced::{Border, Center, Element, Fill, Shrink};
+use iced::widget::{Column, button, column, container, row, space, text, text_input};
+use iced::{Background, Border, Center, Element, Fill, Padding, Shrink};
 use jamb_control::Level;
 use jamb_look::{
     Color, Colors, ICON_SIZE, PANEL_WIDTH, RADIUS, RING_WIDTH, ROW_HEIGHT, SMALL_TEXT_SIZE, SPACE,
@@ -15,14 +15,18 @@ use jamb_widgets::{
 };
 
 use crate::Message;
+use crate::network::Field;
 use crate::power::Question;
-use crate::row::{Row, Shape, Target, height};
+use crate::row::{Row, Shape, Target, height, scrolls};
 
 /// The name of the scrolling area.
 pub const ROWS: &str = "rows";
 
-/// The width of the content of a row.
-const CONTENT_WIDTH: f32 = PANEL_WIDTH - 4.0 * SPACE_INSIDE;
+/// The name of the password field for the focus.
+pub const FIELD: &str = "password";
+
+/// The width of the content of a row in a long list.
+const CONTENT_WIDTH: f32 = PANEL_WIDTH - 6.0 * SPACE_INSIDE;
 
 /// The width of a longer text.
 const TEXT_WIDTH: f32 = PANEL_WIDTH - 2.0 * SPACE;
@@ -61,12 +65,23 @@ pub fn with_error<'a>(
     column![content, error].into()
 }
 
-pub fn rows(rows: &[Row], selected: Option<Target>, colors: Colors) -> Element<'_, Message> {
+pub fn rows<'a>(
+    rows: &'a [Row],
+    selected: Option<Target>,
+    field: Option<&'a Field>,
+    colors: Colors,
+) -> Element<'a, Message> {
     let content = rows.iter().map(|row| {
         let is_selected = row.target.is_some() && row.target == selected;
-        view(row, is_selected, colors)
+        match (&row.shape, field) {
+            (Shape::Field, Some(field)) => password(field, colors),
+            _ => view(row, is_selected, colors),
+        }
     });
-    let list = scroll(Column::with_children(content).width(Fill).into(), colors)
+    // The mark for the place in a long list needs room at the right.
+    let room = if scrolls(rows) { 2.0 * SPACE_INSIDE } else { 0.0 };
+    let content = Column::with_children(content).width(Fill).padding(Padding::ZERO.right(room));
+    let list = scroll(content.into(), colors)
         .id(ROWS)
         .height(height(rows))
         .on_scroll(|view| Message::Scroll(view.absolute_offset().y));
@@ -99,7 +114,7 @@ fn view(row: &Row, selected: bool, colors: Colors) -> Element<'_, Message> {
             let shape = container(icon(*shape)).center_x(ROW_HEIGHT);
             let content = row![shape, text(name), space().width(Fill), paint.small(detail)];
             let content = content.spacing(SPACE).height(ROW_HEIGHT).align_y(Center);
-            container(content).padding(iced::Padding::ZERO.right(SPACE_INSIDE)).into()
+            container(content).padding(Padding::ZERO.right(SPACE_INSIDE)).into()
         }
         (Shape::Level { name, level }, Some(target)) => {
             level_row(name.as_deref(), *level, target, paint)
@@ -121,7 +136,30 @@ fn view(row: &Row, selected: bool, colors: Colors) -> Element<'_, Message> {
             let content = row![text(*name), space().width(Fill), paint.small(keys)];
             pressed(content.spacing(SPACE).align_y(Center).into(), target, paint)
         }
-        (Shape::Level { .. }, None) => space().height(ROW_HEIGHT).into(),
+        (Shape::Place { icon: shape, name, detail, chosen, locked }, target) => {
+            let mark = if *chosen {
+                Some(icon(Icon::Check))
+            } else {
+                locked.then(|| icon(Icon::Lock).color(jamb_widgets::paint(paint.dim)))
+            };
+            let room = CONTENT_WIDTH - measure(detail, SMALL_TEXT_SIZE) - 2.0 * ICON_SIZE;
+            let name = text(cut(name, room - 3.0 * SPACE, |text| measure(text, TEXT_SIZE)));
+            let name = name.wrapping(Wrapping::None);
+            let content = row![
+                jamb_widgets::network(*shape, paint.text),
+                name,
+                space().width(Fill),
+                paint.small(detail),
+                mark
+            ];
+            pressed(content.spacing(SPACE).align_y(Center).into(), target, paint)
+        }
+        (Shape::Problem(words), _) => {
+            let start = ICON_SIZE + SPACE + SPACE_INSIDE;
+            let words = container(text(words).wrapping(Wrapping::None)).center_y(ROW_HEIGHT);
+            words.padding(Padding::ZERO.left(start)).into()
+        }
+        (Shape::Level { .. }, None) | (Shape::Field, _) => space().height(ROW_HEIGHT).into(),
     }
 }
 
@@ -130,6 +168,48 @@ impl Paint {
         let content = text(content).size(SMALL_TEXT_SIZE).wrapping(Wrapping::None);
         content.color(paint(self.dim)).into()
     }
+}
+
+/// The field below a network, in line with the names.
+fn password(field: &Field, colors: Colors) -> Element<'_, Message> {
+    let input = text_input("Password", &field.password)
+        .id(FIELD)
+        .secure(!field.is_shown)
+        .on_input(Message::Password)
+        .on_paste(Message::Password)
+        .on_submit(Message::Join)
+        .size(TEXT_SIZE)
+        .padding([0.0, SPACE])
+        .width(Fill)
+        .style(move |_, _| text_input::Style {
+            background: Background::Color(iced::Color::TRANSPARENT),
+            border: Border::default(),
+            icon: paint(colors.text),
+            placeholder: paint(colors.dim_text),
+            value: paint(colors.text),
+            selection: paint(colors.accent.with_opacity(0.3)),
+        });
+    let eye = if field.is_shown { Icon::EyeOff } else { Icon::Eye };
+    let eye = button(container(icon(eye)).center(Fill))
+        .padding(0)
+        .width(ROW_HEIGHT)
+        .height(ROW_HEIGHT - 2.0 * LINE)
+        .on_press(Message::ShowPassword)
+        .style(move |_, status| flat(colors, false, status));
+    let area = container(row![input, eye].align_y(Center)).center_y(ROW_HEIGHT).width(Fill).style(
+        move |_| container::Style {
+            border: Border::default().rounded(RADIUS).width(LINE).color(paint(colors.line)),
+            ..container::Style::default()
+        },
+    );
+    let connect = button(container(text("Connect")).center_y(Fill))
+        .padding([0.0, SPACE])
+        .height(ROW_HEIGHT)
+        .on_press(Message::Join)
+        .style(move |_, status| filled(false, colors, status));
+    let start = ICON_SIZE + SPACE + SPACE_INSIDE;
+    let padding = Padding::from(SPACE_INSIDE).left(start);
+    container(row![area, connect].spacing(SPACE).align_y(Center)).padding(padding).into()
 }
 
 /// A row that only shows something.
@@ -200,7 +280,7 @@ fn level_row(
     let content = row![shape, name, handle, number].spacing(SPACE).align_y(Center);
     let background = selected.then(|| jamb_widgets::paint(colors.accent_fill).into());
     container(content)
-        .padding(iced::Padding::ZERO.right(SPACE_INSIDE))
+        .padding(Padding::ZERO.right(SPACE_INSIDE))
         .width(Fill)
         .height(ROW_HEIGHT)
         .style(move |_| container::Style {
@@ -264,6 +344,6 @@ pub fn question<'a>(
     );
     let buttons = row![space().width(Fill), cancel, confirm].spacing(SPACE).height(Shrink);
     let gap = space().height(SPACE_GROUPS);
-    let padding = iced::Padding::from([0.0, SPACE]).top(SPACE_INSIDE).bottom(SPACE);
+    let padding = Padding::from([0.0, SPACE]).top(SPACE_INSIDE).bottom(SPACE);
     container(column![heading, consequence, gap, buttons]).padding(padding).into()
 }

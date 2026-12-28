@@ -72,12 +72,15 @@ Summary:        Panels of Jamb
 Requires:       adwaita-sans-fonts
 # Its program wpctl changes the volumes and the devices.
 Requires:       wireplumber
+# xdg-open shows the login page of a network.
+Requires:       xdg-utils
+Recommends:     NetworkManager-wifi
 Recommends:     upower
 
 %description controls
-The panels open below the icons in the bar. They change the sound and its
-devices, the brightness and the power mode, and they suspend the computer or
-turn it off.
+The panels open below the icons in the bar. They connect to networks, change the
+sound and its devices, the brightness and the power mode, and they suspend the
+computer or turn it off.
 
 %package bar
 Summary:        Bar of Jamb
@@ -85,7 +88,7 @@ Requires:       adwaita-sans-fonts
 
 %description bar
 The bar at the top of each screen shows the workspaces, the names of the
-windows, the volume, the battery and the clock.
+windows, the network, the volume, the battery and the clock.
 
 %package launcher
 Summary:        Launcher of Jamb

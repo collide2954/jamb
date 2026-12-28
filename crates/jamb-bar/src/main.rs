@@ -11,6 +11,7 @@ use jamb_control::{BAR_HEIGHT, Command, Device, Level, Panel, Sender, State, Win
 use jamb_look::{Colors, SPACE, SPACE_INSIDE, TEXT_SIZE, colors};
 use jamb_sound::Sound;
 use jamb_status::battery::{self, Battery};
+use jamb_status::network::{self, Network};
 use jamb_widgets::outputs::Windows;
 use jamb_widgets::{Icon, clock, cut, flat, icon, measure, paint, status};
 
@@ -23,6 +24,8 @@ struct Bar {
     sender: Sender,
     state: State,
     clock: String,
+    /// The state of the network, or nothing without its service.
+    network: Option<Network>,
     sound: Sound,
     battery: Option<Battery>,
     bars: Windows,
@@ -34,6 +37,7 @@ enum Message {
     /// The compositor has ended.
     End,
     Minute,
+    Network(Network),
     Sound(Sound),
     Battery(Option<Battery>),
     Send(Command),
@@ -63,14 +67,16 @@ impl Bar {
             sender,
             state: State::default(),
             clock: model::time(clock::now()),
+            network: None,
             sound: Sound::default(),
             battery: None,
             bars: Windows::new("jamb-bar", Size::new(1280.0, HEIGHT + 1.0)),
         };
         let minutes = Task::run(clock::minutes(), |()| Message::Minute);
+        let network = Task::run(network::watch(), Message::Network);
         let sound = Task::run(jamb_sound::watch(), Message::Sound);
         let battery = Task::run(battery::watch(), Message::Battery);
-        (bar, Task::batch([Task::stream(states), minutes, sound, battery]))
+        (bar, Task::batch([Task::stream(states), minutes, network, sound, battery]))
     }
 
     fn title(&self, bar: window::Id) -> String {
@@ -95,6 +101,10 @@ impl Bar {
             Message::End => iced::exit(),
             Message::Minute => {
                 self.clock = model::time(clock::now());
+                Task::none()
+            }
+            Message::Network(network) => {
+                self.network = Some(network);
                 Task::none()
             }
             Message::Sound(sound) => {
@@ -135,13 +145,19 @@ impl Bar {
             row(windows.into_iter().map(|window| name(window, width, colors))).into()
         });
         let sharing = self.state.sharing.map(|_| stop_sharing(colors));
-        let panels = row![self.sound(output), self.power(output), self.clock(output)];
+        let panels =
+            row![self.network(output), self.sound(output), self.power(output), self.clock(output)];
         let content = row![row(workspaces), Space::new().width(SPACE), names, sharing, panels]
             .height(HEIGHT)
             .align_y(Alignment::Center);
         let line =
             container(space()).width(Fill).height(1).style(move |_| paint(colors.line).into());
         column![content, line].into()
+    }
+
+    fn network(&self, output: &str) -> Option<Element<'_, Message>> {
+        let shape = jamb_widgets::network(status::network(self.network?), self.colors().text);
+        Some(self.panel(Panel::Network, output, shape))
     }
 
     /// The volume, as long as there is a device for the sound.

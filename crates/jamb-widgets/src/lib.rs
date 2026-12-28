@@ -16,7 +16,7 @@ use iced::advanced::text::{self, LineHeight, Paragraph as _, Shaping};
 use iced::font::Weight;
 use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use iced::widget::scrollable::{self, Scrollable, Scrollbar};
-use iced::widget::{Text, button, container, space, text as label};
+use iced::widget::{Text, button, container, space, stack, text as label};
 use iced::{Background, Border, Element, Fill, Font, Pixels, Settings, Size};
 use jamb_control::{State, States};
 use jamb_look::{Color, Colors, FONT, ICON_SIZE, RADIUS, SPACE_INSIDE, TEXT_SIZE};
@@ -44,6 +44,18 @@ pub fn settings_with_icons(name: &str) -> Settings {
 pub fn icon<'a>(icon: Icon) -> Text<'a> {
     // The line height keeps the icon in the middle of its row.
     label(char::from(icon)).font(Font::with_name("lucide")).size(ICON_SIZE).line_height(1.0)
+}
+
+/// Shows an icon for the network. The full shape of a weak signal stays visible behind it, because a single dot is hard to
+/// see.
+pub fn network<'a, Message: 'a>(shape: Icon, color: Color) -> Element<'a, Message> {
+    let is_weak = matches!(shape, Icon::WifiZero | Icon::WifiLow | Icon::WifiHigh);
+    let behind = is_weak.then(|| icon(Icon::Wifi).color(paint(color.with_opacity(0.3))));
+    let front = icon(shape).color(paint(color));
+    match behind {
+        Some(behind) => stack![behind, front].into(),
+        None => front.into(),
+    }
 }
 
 /// Moves a value into the start function of iced, which runs only once.

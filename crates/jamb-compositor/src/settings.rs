@@ -386,6 +386,7 @@ impl Action {
             Self::Open(List::Windows) => "List the windows",
             Self::Open(List::Keys) => "List the keys",
             Self::Panel(Panel::Clock) => "List the notifications",
+            Self::Panel(Panel::Network) => "Open the network panel",
             Self::Panel(Panel::Sound) => "Open the sound panel",
             Self::Panel(Panel::Power) => "Open the power panel",
             Self::Level(Change::Volume(Turn::Up)) => "Raise the volume",

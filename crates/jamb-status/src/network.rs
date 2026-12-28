@@ -6,12 +6,17 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use zbus::connection::Builder;
 
-use zbus::{Connection, MessageStream, OwnedObjectPath};
+use zbus::{Connection, MessageStream, OwnedObjectPath, OwnedVariant};
 
 use crate::{changes, connect, property};
 
-const PROGRAM: &str = "org.freedesktop.NetworkManager";
-const PATH: &str = "/org/freedesktop/NetworkManager";
+pub(crate) const PROGRAM: &str = "org.freedesktop.NetworkManager";
+pub(crate) const PATH: &str = "/org/freedesktop/NetworkManager";
+pub(crate) const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+
+/// The types of a connection.
+const WIRED: &str = "802-3-ethernet";
+const WIRELESS: &str = "802-11-wireless";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Network {
@@ -39,11 +44,15 @@ async fn follow(sender: &UnboundedSender<Network>) -> zbus::Result<()> {
     let mut changes = MessageStream::for_match_rule(changes(PATH)?, &connection, None).await?;
     let mut last = None;
     loop {
-        let present = read(&connection).await.unwrap_or_default();
-        if last != Some(present) && sender.unbounded_send(present).is_err() {
-            return Ok(());
+        let state = read(&connection).await;
+        // The service can start later, and until then there is nothing to show.
+        if state.is_ok() || last.is_some() {
+            let present = state.unwrap_or_default();
+            if last != Some(present) && sender.unbounded_send(present).is_err() {
+                return Ok(());
+            }
+            last = Some(present);
         }
-        last = Some(present);
         if changes.next().await.is_none() {
             return Ok(());
         }
@@ -58,19 +67,37 @@ async fn read(connection: &Connection) -> zbus::Result<Network> {
         50..=70 => {}
         _ => return Ok(Network::Disconnected),
     }
-    let kind: String =
-        property(connection, PROGRAM, PATH, PROGRAM, "PrimaryConnectionType").await?;
-    match kind.as_str() {
-        "802-3-ethernet" => return Ok(Network::Wired),
-        "802-11-wireless" => {}
-        "" => return Ok(Network::Disconnected),
+    let get = async |path: &str, name: &str| {
+        property::<OwnedVariant>(connection, PROGRAM, path, ACTIVE, name).await
+    };
+    let mut primary: OwnedObjectPath =
+        property(connection, PROGRAM, PATH, PROGRAM, "PrimaryConnection").await?;
+    if primary.as_str() == "/" {
+        return Ok(Network::Disconnected);
+    }
+    let mut kind = String::try_from(get(primary.as_str(), "Type").await?);
+    if matches!(kind.as_deref(), Ok("vpn" | "wireguard" | "tun")) {
+        // A tunnel goes through another connection, whose signal is the one to show.
+        let active: Vec<OwnedObjectPath> =
+            property(connection, PROGRAM, PATH, PROGRAM, "ActiveConnections").await?;
+        for path in active {
+            let other = String::try_from(get(path.as_str(), "Type").await?);
+            let is_wired = other.as_deref() == Ok(WIRED);
+            if is_wired || other.as_deref() == Ok(WIRELESS) {
+                (primary, kind) = (path, other);
+            }
+            if is_wired {
+                break;
+            }
+        }
+    }
+    match kind.as_deref() {
+        Ok(WIRED) => return Ok(Network::Wired),
+        Ok(WIRELESS) => {}
         _ => return Ok(Network::Other),
     }
-    let active: OwnedObjectPath =
-        property(connection, PROGRAM, PATH, PROGRAM, "PrimaryConnection").await?;
-    let interface = "org.freedesktop.NetworkManager.Connection.Active";
-    let point: OwnedObjectPath =
-        property(connection, PROGRAM, active.as_str(), interface, "SpecificObject").await?;
+    let point = OwnedObjectPath::try_from(get(primary.as_str(), "SpecificObject").await?);
+    let point = point.map_err(|_| zbus::Error::InvalidReply)?;
     let interface = "org.freedesktop.NetworkManager.AccessPoint";
     // The access point can change between two calls.
     let strength = property(connection, PROGRAM, point.as_str(), interface, "Strength").await;

@@ -2,10 +2,12 @@
 //! one.
 
 pub mod battery;
+pub mod join;
 pub mod light;
 pub mod login;
 pub mod music;
 pub mod network;
+pub mod networks;
 pub mod power;
 pub mod wpctl;
 

@@ -58,7 +58,7 @@ pub fn screen(lock: &Lock, colors: Colors) -> Element<'_, Message> {
     .align_x(Center);
     stack![
         container(center).center(Fill),
-        container(computer(lock.network, lock.battery)).padding(SPACE).align_right(Fill),
+        container(computer(lock.network, lock.battery, colors)).padding(SPACE).align_right(Fill),
         container(below).padding(SPACE_GROUPS).center_x(Fill).align_bottom(Fill),
     ]
     .into()
@@ -124,13 +124,18 @@ fn hint(refusal: Option<&Refusal>, caps_lock: bool) -> &str {
     }
 }
 
-fn computer<'a>(network: Network, battery: Option<Battery>) -> Element<'a, Message> {
+fn computer<'a>(
+    network: Network,
+    battery: Option<Battery>,
+    colors: Colors,
+) -> Element<'a, Message> {
     let battery = battery.map(|battery| {
         row![icon(status::battery(battery)), text(format!("{}%", battery.percent))]
             .spacing(SPACE_INSIDE)
             .align_y(Center)
     });
-    row![icon(status::network(network)), battery].spacing(SPACE_GROUPS).align_y(Center).into()
+    let network = jamb_widgets::network(status::network(network), colors.text);
+    row![network, battery].spacing(SPACE_GROUPS).align_y(Center).into()
 }
 
 /// The number of new notifications for each app, never their text.
