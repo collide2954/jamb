@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The Jamb Authors <jamb@localhost>
+Date: Mon, 28 Dec 2026 09:42:17 +0000
+Subject: [PATCH] Use the infinity of the type f32 in a pick list
+
+The constant in the module f32 is deprecated, so each build showed a warning.
+
+diff --git a/iced_widget/src/pick_list.rs b/iced_widget/src/pick_list.rs
+index ba39143..fbeeaee 100644
+--- a/iced_widget/src/pick_list.rs
++++ b/iced_widget/src/pick_list.rs
+@@ -78,7 +78,6 @@ use crate::core::{
+ use crate::overlay::menu::{self, Menu};
+ 
+ use std::borrow::Borrow;
+-use std::f32;
+ 
+ /// A widget for selecting a single value from a list of options.
+ ///

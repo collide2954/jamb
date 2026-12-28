@@ -25,5 +25,7 @@ For a new version of iced, change the versions and the digests in `crates.txt` f
 | Keep the opacity of a software window on Wayland | Jamb |
 | Draw a software window completely after its background changes | Jamb |
 | Receive events without a deprecated method | Jamb |
+| Hide a password also between two events | Jamb |
+| Use the infinity of the type f32 in a pick list | Jamb |
 
 iced has the MIT License. Refer to [LICENSE](LICENSE). cosmic-text and softbuffer have the MIT License or the Apache License 2.0, with both texts in their folders.

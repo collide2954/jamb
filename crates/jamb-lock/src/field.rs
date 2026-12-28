@@ -138,7 +138,7 @@ mod tests {
     use iced::advanced::clipboard;
     use iced::advanced::widget::operation::focusable;
     use iced::keyboard::{Location, key};
-    use iced::{Font, Pixels, Theme};
+    use iced::{Font, Pixels, Point, Theme};
 
     use super::*;
 
@@ -160,20 +160,30 @@ mod tests {
 
     /// Sends all events before the program can handle a message, and returns the last text.
     fn type_at_once(start: &str, events: &[Event]) -> String {
+        type_with(&(), start, events, mouse::Cursor::Unavailable)
+    }
+
+    fn type_with<Renderer: text::Renderer<Font = Font>>(
+        renderer: &Renderer,
+        start: &str,
+        events: &[Event],
+        cursor: mouse::Cursor,
+    ) -> String {
         let id = "password";
-        let input = text_input::<_, Theme, ()>("", start).id(id).secure(true).on_input(|text| text);
+        let input =
+            text_input::<_, Theme, Renderer>("", start).id(id).secure(true).on_input(|text| text);
         let mut field = Field(input.font(Font::DEFAULT).size(Pixels(13.0)));
         let mut tree = Tree::new(&field as &dyn Widget<_, _, _>);
-        let node = field.layout(&mut tree, &(), &Limits::new(Size::ZERO, Size::new(240.0, 24.0)));
+        let node =
+            field.layout(&mut tree, renderer, &Limits::new(Size::ZERO, Size::new(240.0, 24.0)));
         let layout = Layout::new(&node);
-        field.operate(&mut tree, layout, &(), &mut focusable::focus::<()>(id.into()));
+        field.operate(&mut tree, layout, renderer, &mut focusable::focus::<()>(id.into()));
         let mut messages = Vec::new();
         let area = node.bounds();
-        let cursor = mouse::Cursor::Unavailable;
         for event in events {
             let mut shell = Shell::new(&mut messages);
             let clipboard = &mut clipboard::Null;
-            field.update(&mut tree, event, layout, cursor, &(), clipboard, &mut shell, &area);
+            field.update(&mut tree, event, layout, cursor, renderer, clipboard, &mut shell, &area);
         }
         messages.pop().unwrap_or_else(|| start.into())
     }
@@ -186,5 +196,16 @@ mod tests {
         assert_eq!(type_at_once("", &[escape.clone(), letter("a"), letter("b")]), "ab");
         let left = press(Key::Named(Named::ArrowLeft), None);
         assert_eq!(type_at_once("abc", &[left, escape, letter("d"), letter("e")]), "de");
+    }
+
+    #[test]
+    fn a_click_right_after_a_letter_moves_the_cursor() {
+        let renderer = iced::Renderer::new(Font::DEFAULT, Pixels(13.0));
+        let click = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        for (x, expected) in [(1.0, "cab"), (200.0, "abc")] {
+            let cursor = mouse::Cursor::Available(Point::new(x, 12.0));
+            let events = [letter("b"), click.clone(), letter("c")];
+            assert_eq!(type_with(&renderer, "a", &events, cursor), expected);
+        }
     }
 }
