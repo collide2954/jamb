@@ -310,6 +310,26 @@ impl Desktop {
     }
 }
 
+/// Returns the processes that another one has started.
+pub fn children(process: u32) -> Vec<u32> {
+    let threads = fs::read_dir(format!("/proc/{process}/task")).unwrap();
+    let lists = threads.map(|thread| fs::read_to_string(thread.unwrap().path().join("children")));
+    let lists: Vec<String> = lists.map(Result::unwrap).collect();
+    lists.iter().flat_map(|list| list.split_whitespace()).map(|id| id.parse().unwrap()).collect()
+}
+
+/// Waits for the end of a process.
+pub fn wait_for_end(process: u32) {
+    let start = Instant::now();
+    // A process that has ended without a wait by its parent lacks a memory map.
+    let runs =
+        || fs::read_to_string(format!("/proc/{process}/maps")).is_ok_and(|map| !map.is_empty());
+    while runs() {
+        assert!(start.elapsed() < PATIENCE, "Process {process} still runs");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 impl Drop for Desktop {
     fn drop(&mut self) {
         let _ = self.process.kill();

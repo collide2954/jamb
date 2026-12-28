@@ -1402,9 +1402,12 @@ fn x11_apps_can_start_after_a_crash_of_their_server() {
     desktop.wait(|state| state.windows.len() == 1);
     let programs = desktop.programs();
     let (_, process) = programs.iter().find(|(name, _)| name == "xwayland-satellite").unwrap();
+    let servers = desktop::children(*process);
     let process = Pid::from_raw(i32::try_from(*process).unwrap()).unwrap();
     kill_process(process, Signal::KILL).unwrap();
     desktop.wait(|state| state.windows.is_empty());
+    // The X server ends a moment later. Until then, it still accepts apps, and they end together with it.
+    servers.into_iter().for_each(desktop::wait_for_end);
 
     let _second = Old::open(&desktop, "Second", GREEN, (300, 200));
     desktop.wait(|state| state.windows.first().is_some_and(|window| window.title == "Second"));
