@@ -160,6 +160,13 @@ pub fn present(
         .buffer_mut()
         .map_err(|_| compositor::SurfaceError::Lost)?;
 
+    if surface.background_color != background_color {
+        // The other buffers still have the old color, so each of them needs a
+        // complete frame.
+        surface.layer_stack.clear();
+        surface.background_color = background_color;
+    }
+
     let last_layers = {
         let age = buffer.age();
 
@@ -174,14 +181,12 @@ pub fn present(
     };
 
     let damage = last_layers
-        .and_then(|last_layers| {
-            (surface.background_color == background_color).then(|| {
-                changed_parts(
-                    last_layers,
-                    renderer.layers(),
-                    Rectangle::with_size(viewport.logical_size()),
-                )
-            })
+        .map(|last_layers| {
+            changed_parts(
+                last_layers,
+                renderer.layers(),
+                Rectangle::with_size(viewport.logical_size()),
+            )
         })
         .unwrap_or_else(|| vec![Rectangle::with_size(viewport.logical_size())]);
 
@@ -191,7 +196,6 @@ pub fn present(
         }
     } else {
         surface.layer_stack.push_front(renderer.layers().to_vec());
-        surface.background_color = background_color;
 
         let mut pixels = tiny_skia::PixmapMut::from_bytes(
             bytemuck::cast_slice_mut(&mut buffer),

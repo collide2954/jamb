@@ -23,5 +23,6 @@ For a new version of iced, change the versions and the digests in `crates.txt` f
 | Draw a window again after a program changes its size | Jamb |
 | Use a variable font for each weight that it contains | [cosmic-text](https://github.com/pop-os/cosmic-text/pull/486), which has it since version 0.18 |
 | Keep the opacity of a software window on Wayland | Jamb |
+| Draw a software window completely after its background changes | Jamb |
 
 iced has the MIT License. Refer to [LICENSE](LICENSE). cosmic-text and softbuffer have the MIT License or the Apache License 2.0, with both texts in their folders.
