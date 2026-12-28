@@ -4,8 +4,8 @@
 %global rustflags_debuginfo 0
 
 Name:           jamb
-Version:        2026.12.0
-# A build between two releases has `snapshot`, which sorts before the release.
+Version:        2026.12.1
+# A build before the release has `snapshot`, which sorts before the release and after older builds.
 Release:        %{?snapshot:0.%{snapshot}}%{!?snapshot:1}%{?dist}
 Summary:        Wayland desktop with floating windows and one thin bar
 
@@ -263,5 +263,5 @@ nm --demangle %{buildroot}%{_libexecdir}/jamb-prompt | grep -q ' jamb_prompt::ma
 %{_userunitdir}/jamb-prompt.service
 
 %changelog
-* Sun Dec 27 2026 collide2954 <collide2954@users.noreply.github.com> - 2026.12.0-1
+* Sun Dec 27 2026 collide2954 <collide2954@users.noreply.github.com> - 2026.12.1-1
 - Start the package

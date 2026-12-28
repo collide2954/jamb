@@ -38,7 +38,8 @@ podman build -t jamb-build -f packaging/Containerfile packaging
 podman run --rm -v "$PWD:/source:z" -w /source jamb-build cargo test --locked
 ```
 
-`jamb-compositor --window` runs in a window of another desktop, and `packaging/build.sh` makes the RPM packages.
+`jamb-compositor --window` runs in a window of another desktop. `packaging/build.sh OUT` makes the RPM packages of the last
+commit. CI does the same for each commit, and its run has them as the file `packages`.
 
 The compositor, the bar, the notifications and the program that waits for password requests may use 200 MB together,
 with ten open windows. `packaging/memory.sh` measures the packages, and CI fails above the limit.
@@ -49,12 +50,15 @@ Jamb also runs as a window of another desktop. A toolbox is enough for this, so 
 
 ```bash
 toolbox create jamb
-toolbox run -c jamb sudo dnf install dbus-daemon ./jamb-*.rpm
+toolbox run -c jamb sudo dnf install dbus-daemon ./jamb-*.x86_64.rpm
 toolbox run -c jamb dbus-run-session jamb-compositor
 ```
 
+The same `dnf install` with newer packages updates Jamb.
+
 GNOME asks whether Jamb may have all shortcuts, and Super+Esc returns them to GNOME. The launcher lists only the apps in
-the toolbox. The account there has no password, so any text opens the lock screen. Super+Shift+Esc closes the window.
+the toolbox, and a notification reports an app that does not open. The account there has no password, so any text opens
+the lock screen. Super+Shift+Esc closes the window.
 
 ## Panels
 
