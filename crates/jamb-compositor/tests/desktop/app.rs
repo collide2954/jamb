@@ -213,6 +213,11 @@ impl App {
         self.connection.flush().unwrap();
     }
 
+    /// Returns the number by which the apps know the newest monitor.
+    pub fn newest_monitor(&self) -> u32 {
+        *self.inner.globals.monitors.last().unwrap()
+    }
+
     /// Checks that the compositor has not ended the connection.
     pub fn connected(&mut self) {
         self.queue.roundtrip(&mut self.inner).unwrap();

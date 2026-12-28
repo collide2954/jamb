@@ -59,9 +59,6 @@ use crate::settings::Settings;
 use crate::x11::{X11, is_same_app};
 use crate::{apps, session, shell};
 
-/// The time that apps have to notice that an output is gone.
-const FORGET: Duration = Duration::from_secs(5);
-
 /// The delay and the rate of the key repetition.
 const REPEAT: (i32, i32) = (500, 33);
 
@@ -511,16 +508,10 @@ impl Jamb {
     /// Tells the apps that an output is gone.
     fn forget_shared(&mut self, output: &Output) {
         for (_, id) in self.shared.extract_if(.., |(other, _)| other == output) {
-            self.display.disable_global::<Self>(id.clone());
-            // An app that starts to use the output at the same moment would otherwise get an error, which ends it.
-            let timer = Timer::from_duration(FORGET);
-            let inserted = self.events.insert_source(timer, move |_, (), jamb| {
-                jamb.display.remove_global::<Self>(id.clone());
-                TimeoutAction::Drop
-            });
-            if let Err(error) = inserted {
-                tracing::error!("Could not start a timer: {error}");
-            }
+            // The display keeps the number of the output. An app that starts to use the output at the same moment would
+            // otherwise get an error, which ends it. The next output would also get this number, and xwayland-satellite
+            // crashes then with all X11 apps.
+            self.display.disable_global::<Self>(id);
         }
     }
 

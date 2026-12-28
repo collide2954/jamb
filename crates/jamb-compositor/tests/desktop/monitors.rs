@@ -29,6 +29,7 @@ fn a_second_monitor_comes_and_goes() {
     notes.wait(|event| *event == Event::Monitors(2));
     let _maps = open_on(&mut desktop, SECOND);
     let place = desktop.picture_of(Some(SECOND)).area_of(BLUE);
+    let mut numbers = vec![notes.newest_monitor()];
 
     for _ in 0..3 {
         // The windows of the second monitor wait on their workspace, and the apps forget the monitor.
@@ -42,6 +43,9 @@ fn a_second_monitor_comes_and_goes() {
 
         desktop.monitor(SECOND, Some(SIZE));
         notes.wait(|event| *event == Event::Monitors(2));
+        // xwayland-satellite crashes if a new monitor has the number of an earlier one.
+        assert!(!numbers.contains(&notes.newest_monitor()));
+        numbers.push(notes.newest_monitor());
         let back = |picture: &Picture| picture.area_of(BLUE) == place;
         assert_eq!(desktop.picture_of_with(Some(SECOND), back), None);
     }
