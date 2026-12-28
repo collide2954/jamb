@@ -177,6 +177,8 @@ fn buttons(form: &Form, colors: Colors) -> Element<'_, Message> {
     let main = cut(names.last().copied().unwrap_or_default(), CONTENT / 2.0, measured);
     let rest = CONTENT - measured(&main) - 2.0 * SPACE_GROUPS;
     let width = rest / count - SPACE - 2.0 * SPACE_GROUPS;
+    let is_dangerous = matches!(&form.question, Question::Buttons(it) if it.is_dangerous);
+    let color = if is_dangerous { colors.danger_fill } else { colors.accent_fill };
     let buttons = names.into_iter().enumerate().map(|(index, name)| {
         let is_main = index == last;
         let name = if is_main { main.clone() } else { cut(name, width, measured) };
@@ -188,7 +190,7 @@ fn buttons(form: &Form, colors: Colors) -> Element<'_, Message> {
             .on_press_maybe(is_active.then_some(Message::Click(index)))
             .style(move |_, status| {
                 let style = if is_main {
-                    main_button(colors.accent_fill, colors, status)
+                    main_button(color, colors, status)
                 } else {
                     filled(false, colors, status)
                 };

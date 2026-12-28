@@ -235,7 +235,8 @@ impl Handler {
         let (heading, text) = divide(&message);
         let question = |_, program: Option<Program>| {
             let programs = program.into_iter().collect();
-            Question::Buttons(Buttons { heading, text, names: choices, programs })
+            let buttons = Buttons { heading, text, names: choices, programs, is_dangerous: false };
+            Question::Buttons(buttons)
         };
         Ok(self.ask((bus, &header), &format!("question {id}"), question, |it| pressed(&it)).await)
     }
@@ -256,8 +257,9 @@ impl Handler {
             let program = u32::try_from(id).ok().and_then(Program::of);
             programs.extend(program.filter(|program| !programs.contains(program)));
         }
-        let question =
-            |_, _| Question::Buttons(Buttons { heading, text, names: choices, programs });
+        // The first choice removes the drive while programs still write to it.
+        let buttons = Buttons { heading, text, names: choices, programs, is_dangerous: true };
+        let question = |_, _| Question::Buttons(buttons);
         Ok(self.ask((bus, &header), &format!("processes {id}"), question, |it| pressed(&it)).await)
     }
 

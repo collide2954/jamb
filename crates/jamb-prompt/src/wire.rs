@@ -72,6 +72,8 @@ pub struct Buttons {
     pub names: Vec<String>,
     /// The programs that are the reason for the question.
     pub programs: Vec<Program>,
+    /// The first button can lose data, so it is red.
+    pub is_dangerous: bool,
 }
 
 /// The question of polkit for an action.

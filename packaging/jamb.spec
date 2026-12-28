@@ -135,6 +135,8 @@ Requires:       adwaita-sans-fonts
 Requires:       polkit
 # A click on the notification of a drive opens it with this.
 Requires:       xdg-utils
+# Files finds the programs that still use a drive with this.
+Recommends:     lsof
 Recommends:     udisks2
 
 %description prompt
