@@ -143,6 +143,15 @@ login screen appears.
 `$XDG_RUNTIME_DIR/jamb-session.toml` has the apps and the places of their windows, but not their titles. It is in the memory of
 the computer, and the end of the session removes it.
 
+## Test of suspend and resume
+
+`scripts/suspend-test.sh` suspends the computer 50 times in a row, or as often as its argument says. A clock wakes the computer
+after 20 seconds. The script measures the time until the Wi-Fi is connected again, and reports each time over five seconds. It
+ends early if Jamb crashes, if the computer does not sleep, or if the Wi-Fi does not come back.
+
+It runs in a terminal of a Jamb session and asks for the password of an administrator, because the clock needs it. The lock
+screen appears at each suspend, and the script continues behind it. All times are in `~/jamb-suspend-test.csv`.
+
 ## Keys
 
 | Keys | Action |
