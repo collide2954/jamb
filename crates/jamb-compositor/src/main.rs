@@ -1,5 +1,6 @@
 //! The Wayland compositor of Jamb.
 
+mod apps;
 mod backend;
 mod background;
 mod capture;

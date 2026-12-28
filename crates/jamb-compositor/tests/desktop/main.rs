@@ -4,6 +4,7 @@
 mod app;
 mod desktop;
 mod memory;
+mod notices;
 mod viewer;
 mod x11;
 
@@ -576,12 +577,46 @@ fn a_component_runs_actions_and_starts_apps() {
 
     let file = desktop.socket("started by a component");
     let program = vec!["touch".into(), file.to_str().unwrap().into()];
-    desktop.send(&Command::Start { app: "org.example.Touch".into(), program });
+    desktop.send(&Command::Start {
+        app: "org.example.Touch".into(),
+        name: "Touch".into(),
+        program,
+    });
     let start = std::time::Instant::now();
     while !file.exists() {
         assert!(start.elapsed().as_secs() < 20, "The app did not start");
         thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn a_notification_reports_an_app_that_does_not_open() {
+    let notices = notices::listen();
+    let mut desktop = Desktop::start_on(&notices.address());
+    let start = |script: &str| {
+        let program = ["sh", "-c", script].map(str::to_owned).to_vec();
+        Command::Start { app: "editor".into(), name: "Editor".into(), program }
+    };
+    desktop.send(&start("echo 'editor: <input> is not a tty' >&2; exit 1"));
+    let title = "Could not open Editor".to_owned();
+    // The text has no markup.
+    let text = "editor: &lt;input&gt; is not a tty".to_owned();
+    assert_eq!(notices.next(), (title.clone(), text));
+
+    // An app that ends without an error is not worth a notification.
+    desktop.send(&start("echo 'a warning' >&2"));
+    let program = vec!["/usr/bin/a-missing-editor".into()];
+    desktop.send(&Command::Start { app: "editor".into(), name: "Editor".into(), program });
+    assert_eq!(notices.next(), (title, "No such file or directory".into()));
+
+    // An app with a window did open, also if it ends with an error.
+    let end = desktop.socket("the end of the app");
+    desktop.send(&start(&format!("until [ -e '{}' ]; do sleep 0.05; done; exit 1", end.display())));
+    let _app = App::open(&desktop, "Editor", RED, (300, 200));
+    desktop.wait(|state| state.windows.len() == 1);
+    fs::write(end, "").unwrap();
+    thread::sleep(Duration::from_millis(700));
+    assert!(notices.is_empty());
 }
 
 /// Opens an app and then a panel by a command of the bar.
@@ -886,7 +921,11 @@ fn no_program_acts_on_a_locked_session() {
         Command::Panel { panel: Panel::Power, output: "HEADLESS-1".into() },
         Command::Scheme { scheme: Scheme::Dark },
         Command::Awake { awake: true },
-        Command::Start { app: "test".into(), program: vec!["/usr/bin/false".into()] },
+        Command::Start {
+            app: "test".into(),
+            name: "Test".into(),
+            program: vec!["/usr/bin/false".into()],
+        },
     ] {
         desktop.send(&command);
     }

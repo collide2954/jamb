@@ -108,7 +108,11 @@ fn windows<'a>(state: &'a State, apps: &'a [App]) -> impl Iterator<Item = Item> 
 }
 
 fn start(app: &App, state: &State) -> Item {
-    let command = Command::Start { app: app.id.clone(), program: app.program.clone() };
+    let command = Command::Start {
+        app: app.id.clone(),
+        name: app.name.clone(),
+        program: app.program.clone(),
+    };
     let mut item = Item::new(app.name.clone(), command);
     let keys = state.actions.iter().filter(|action| starts(action, app));
     item.keys = keys.flat_map(|action| action.keys.clone()).collect::<Vec<_>>().join(", ");

@@ -9,6 +9,7 @@ pub mod login;
 pub mod music;
 pub mod network;
 pub mod networks;
+pub mod notice;
 pub mod pair;
 pub mod power;
 mod radio;

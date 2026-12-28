@@ -11,8 +11,8 @@ use smithay::input::keyboard::Keycode;
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction};
 
+use crate::apps;
 use crate::overlay::Kind;
-use crate::session;
 use crate::settings::Action;
 use crate::state::Jamb;
 
@@ -154,7 +154,7 @@ impl Jamb {
                     tracing::warn!("A component sent the unknown action `{action}`");
                 }
             }
-            Command::Start { app, program } => session::spawn(self, &app, &program),
+            Command::Start { app, name, program } => apps::spawn(self, &app, &name, &program),
             Command::Panel { panel, output } => {
                 self.desk.activate_output(&output);
                 self.toggle_overlay(Kind::Panel(OpenPanel { panel, output }));

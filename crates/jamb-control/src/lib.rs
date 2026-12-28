@@ -204,9 +204,11 @@ pub enum Command {
     Run {
         action: String,
     },
-    /// Starts an app by the name of its desktop file, with its program and the arguments.
+    /// Starts an app by the name of its desktop file, with its program and the arguments. If it does not open, a notification
+    /// has the name for the user.
     Start {
         app: String,
+        name: String,
         program: Vec<String>,
     },
     /// Opens a panel on an output, or closes it if it is open there.

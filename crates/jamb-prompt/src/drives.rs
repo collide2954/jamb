@@ -352,15 +352,15 @@ impl Mounter {
         };
         match (unless(&mut removed, notice.is_clicked()).await, folder) {
             (None, _) => notice.close().await,
-            (Some(true), Some(folder)) => self.show(folder),
+            (Some(true), Some(folder)) => self.show(&volume.name, folder),
             _ => {}
         }
     }
 
     /// Opens a folder in the file manager.
-    fn show(&self, folder: String) {
+    fn show(&self, name: &str, folder: String) {
         let program = vec!["xdg-open".into(), folder];
-        let command = Command::Start { app: "drive".into(), program };
+        let command = Command::Start { app: "drive".into(), name: name.to_owned(), program };
         let mut compositor = self.compositor.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(error) = compositor.send(&command) {
             eprintln!("Could not open the folder of a drive: {error}");

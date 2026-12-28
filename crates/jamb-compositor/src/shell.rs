@@ -1,5 +1,7 @@
 //! The windows of the apps and the bars.
 
+use std::sync::atomic::Ordering;
+
 use jamb_control::{BAR_HEIGHT, CARD, LEVEL, LOCK, State};
 use jamb_desk::{Place, Rect, WindowId};
 use smithay::desktop::{
@@ -228,8 +230,7 @@ impl Jamb {
             return;
         }
         self.unopened.remove(index);
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.desk.open(id, (size.w, size.h));
         let handle = self.captures.windows.new_toplevel::<Self>(title(&window), app_id(&window));
         self.windows.insert(id, Opened { window, handle, edge: Edge::default(), resize: None });

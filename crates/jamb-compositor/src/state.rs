@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 use std::{env, fs, mem};
 
@@ -52,7 +53,7 @@ use crate::lock::Lock;
 use crate::overlay::Overlay;
 use crate::settings::Settings;
 use crate::x11::{X11, is_same_app};
-use crate::{session, shell};
+use crate::{apps, session, shell};
 
 /// The delay and the rate of the key repetition.
 const REPEAT: (i32, i32) = (500, 33);
@@ -104,7 +105,8 @@ pub struct Jamb {
     pub dimness: Id,
     /// The number of lock screens that this session has started.
     pub locks: u64,
-    pub next_id: WindowId,
+    /// The ID of the next window. The start of an app compares it to see whether a window opened.
+    pub next_id: Arc<AtomicU64>,
 
     _seat: Seat<Self>,
     pub keyboard: KeyboardHandle<Self>,
@@ -264,7 +266,7 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
         shade: Id::new(),
         dimness: Id::new(),
         locks: 0,
-        next_id: 1,
+        next_id: Arc::new(AtomicU64::new(1)),
         _seat: seat,
         keyboard,
         pointer,
@@ -278,7 +280,8 @@ pub fn run(kind: &Kind, program: &[String]) -> Result<()> {
     jamb.start_idle();
     session::start(&jamb, kind);
     if !program.is_empty() {
-        session::spawn(&jamb, session::app_of(program), program);
+        let app = apps::app_of(program);
+        apps::spawn(&jamb, app, app, program);
     }
     events.run(None, &mut jamb, Jamb::finish_events).context("The event loop ended")
 }

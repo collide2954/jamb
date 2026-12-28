@@ -10,8 +10,8 @@ use smithay::input::keyboard::{FilterResult, Keycode, Keysym};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, MotionEvent};
 use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 
+use crate::apps;
 use crate::overlay::Kind;
-use crate::session;
 use crate::settings::Action;
 use crate::state::{Jamb, Resize};
 use crate::x11::is_same_app;
@@ -130,7 +130,8 @@ impl Jamb {
                 return;
             }
             Action::Run(program) => {
-                session::spawn(self, session::app_of(&program), &program);
+                let app = apps::app_of(&program);
+                apps::spawn(self, app, app, &program);
                 return;
             }
             Action::Open(list) => {

@@ -1,20 +1,14 @@
 //! A notification of this program.
 
-use std::collections::HashMap;
-
 use futures::stream::StreamExt;
+use jamb_status::notice::{self, NAME, PATH};
 use zbus::message::Type;
 use zbus::names::MemberName;
-use zbus::{Connection, MatchRule, MessageStream, Variant};
+use zbus::{Connection, MatchRule, MessageStream};
 
 use crate::bus::call;
 
-const NAME: &str = "org.freedesktop.Notifications";
-const PATH: &str = "/org/freedesktop/Notifications";
 const SERVICE: (&str, &str, &str) = (NAME, PATH, NAME);
-
-/// The action of a click on the notification.
-const CLICK: &str = "default";
 
 #[derive(Debug)]
 pub struct Notice {
@@ -38,10 +32,7 @@ impl Notice {
             .interface(NAME)
             .build()?;
         let events = MessageStream::for_match_rule(rule, bus, None).await?;
-        let actions = if action.is_empty() { Vec::new() } else { vec![CLICK, action] };
-        let hints = HashMap::<&str, Variant<'_>>::new();
-        let body = ("Jamb", 0_u32, "", heading, plain(text), actions, hints, -1_i32);
-        let number = call(bus, SERVICE, "Notify", &body).await?;
+        let number = notice::show(bus, heading, text, action).await?;
         Ok(Self { bus: bus.clone(), number, events })
     }
 
@@ -73,9 +64,4 @@ impl Notice {
         let _: zbus::Result<()> =
             call(&self.bus, SERVICE, "CloseNotification", &(self.number,)).await;
     }
-}
-
-/// Writes the signs of the markup so that they stay text.
-fn plain(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }

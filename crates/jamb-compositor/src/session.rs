@@ -1,9 +1,7 @@
 //! The programs of the session and their environment.
 
-use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, process, thread};
 
 use jamb_control::Panel;
@@ -125,46 +123,6 @@ fn component(jamb: &Jamb, name: &str, variable: &str) -> Option<Command> {
     Some(command)
 }
 
-/// Returns the name for an app that only has a program.
-pub fn app_of(program: &[String]) -> &str {
-    program.first().and_then(|path| path.rsplit('/').next()).unwrap_or_default()
-}
-
-/// Starts an app. In a session, it gets a systemd unit of its own with its name.
-pub fn spawn(jamb: &Jamb, app: &str, program: &[String]) {
-    static NUMBER: AtomicU32 = AtomicU32::new(1);
-    let Some((name, arguments)) = program.split_first() else {
-        return;
-    };
-    let mut command = if jamb.backend.is_session() {
-        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-        let mut command = Command::new("systemd-run");
-        command.args(["--user", "--quiet", "--collect", "--slice=app.slice"]);
-        command.arg(format!("--unit={}", unit(app, process::id(), number)));
-        command.arg("--").arg(name);
-        command
-    } else {
-        Command::new(name)
-    };
-    // The outer desktop of a window can have a display too.
-    command.args(arguments).env_remove("DISPLAY").envs(jamb.environment.iter().cloned());
-    run(command);
-}
-
-/// Returns the name of a unit as the convention of the desktops defines it, from which the portal reads the app. A hyphen
-/// divides its parts, so the hyphens of the app are escaped.
-fn unit(app: &str, process: u32, number: u32) -> String {
-    let mut name = String::from("app-jamb-");
-    for byte in app.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_') {
-            name.push(char::from(byte));
-        } else {
-            let _ = write!(name, "\\x{byte:02x}");
-        }
-    }
-    format!("{name}@{process}n{number}.service")
-}
-
 fn pairs(jamb: &Jamb) -> impl Iterator<Item = String> {
     jamb.environment.iter().map(|(name, value)| format!("{name}={value}"))
 }
@@ -189,22 +147,5 @@ pub fn report(result: &std::io::Result<process::ExitStatus>, command: &Command) 
         Ok(status) if status.success() => {}
         Ok(status) => tracing::warn!("{} ended with {status}", name(command)),
         Err(error) => tracing::warn!("Could not start {}: {error}", name(command)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_unit_has_the_name_of_its_app() {
-        assert_eq!(unit("org.gnome.Nautilus", 7, 1), "app-jamb-org.gnome.Nautilus@7n1.service");
-        assert_eq!(unit("claude-desktop", 7, 2), "app-jamb-claude\\x2ddesktop@7n2.service");
-    }
-
-    #[test]
-    fn a_program_gives_its_app_a_name() {
-        assert_eq!(app_of(&["/usr/bin/foot".into(), "-e".into()]), "foot");
-        assert_eq!(app_of(&[]), "");
     }
 }

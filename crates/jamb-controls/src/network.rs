@@ -253,7 +253,8 @@ impl Controls {
             Step::Refuse(reason) => self.error = Some(reason.into()),
             Step::Browse(page) => {
                 let program = vec!["xdg-open".into(), page];
-                return self.send(&Command::Start { app: "network-login".into(), program });
+                let (app, name) = ("network-login".into(), "the login page".into());
+                return self.send(&Command::Start { app, name, program });
             }
             Step::Nothing => {}
         }

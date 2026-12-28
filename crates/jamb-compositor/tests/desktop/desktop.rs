@@ -42,6 +42,14 @@ impl Desktop {
         Self::run(process, (width, height), appearance, compositor)
     }
 
+    /// Starts the compositor with a session bus.
+    pub fn start_on(bus: &str) -> Self {
+        let mut process = Process::new(env!("CARGO_BIN_EXE_jamb-compositor"));
+        process.env("JAMB_BAR", "none").env("JAMB_NOTIFICATIONS", "none");
+        process.env("DBUS_SESSION_BUS_ADDRESS", bus);
+        Self::run(process, (800, 600), "", "")
+    }
+
     /// Starts the installed compositor with the installed bar and notifications.
     pub fn start_installed(width: u32, height: u32, appearance: &str) -> Self {
         Self::run(Process::new("/usr/bin/jamb-compositor"), (width, height), appearance, "")
