@@ -57,9 +57,15 @@ impl Desktop {
         Self::run(Process::new(INSTALLED), (width, height), appearance, "")
     }
 
-    /// Starts the installed desktop with a file for the messages of all its programs.
-    pub fn start_installed_with_log(size: (u32, u32), appearance: &str, log: File) -> Self {
+    /// Starts the installed desktop with a file for the messages of all its programs, which also get the variables.
+    pub fn start_installed_with_log(
+        size: (u32, u32),
+        appearance: &str,
+        log: File,
+        variables: &[(&str, &str)],
+    ) -> Self {
         let mut process = Process::new(INSTALLED);
+        process.envs(variables.iter().copied());
         // A click on Power off must not reach the computer.
         process.env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/dev/null");
         process.stdout(log.try_clone().unwrap()).stderr(log);

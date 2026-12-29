@@ -155,7 +155,7 @@ fn main() -> Result<()> {
         let (controls, messages) = start();
         (controls, Task::stream(messages))
     };
-    iced::application(boot, Controls::update, Controls::view)
+    let program = iced::application(boot, Controls::update, Controls::view)
         .settings(jamb_widgets::settings_with_icons("jamb-controls"))
         .window(window::Settings {
             size,
@@ -168,8 +168,8 @@ fn main() -> Result<()> {
         })
         .title(Controls::title)
         .style(Controls::style)
-        .subscription(|_| event::listen_with(shortcut))
-        .run()?;
+        .subscription(|_| event::listen_with(shortcut));
+    jamb_widgets::end(program.run())?;
     // A question for a password closes the panel, and logind forgets a request without its program.
     let _ = worker.join();
     Ok(())

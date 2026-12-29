@@ -15,6 +15,11 @@ pub enum Error {
     /// The application graphics context could not be created.
     #[error("the application graphics context could not be created")]
     GraphicsCreationFailed(graphics::Error),
+
+    /// The event loop ended with an error, such as a lost connection to the
+    /// display server.
+    #[error("the event loop failed")]
+    EventLoopFailed(#[source] winit::error::EventLoopError),
 }
 
 impl From<graphics::Error> for Error {

@@ -74,7 +74,7 @@ fn main() -> Result<()> {
     let size = launcher.size();
     let states = jamb_widgets::listen(states, |state| state.map_or(Message::End, Message::State));
     let start = jamb_widgets::once((launcher, states));
-    iced::application(move || boot(start()), Launcher::update, Launcher::view)
+    let program = iced::application(move || boot(start()), Launcher::update, Launcher::view)
         .settings(jamb_widgets::settings("jamb-launcher"))
         .window(window::Settings {
             size,
@@ -87,8 +87,8 @@ fn main() -> Result<()> {
         })
         .title(Launcher::title)
         .style(Launcher::style)
-        .subscription(|_| event::listen_with(shortcut))
-        .run()?;
+        .subscription(|_| event::listen_with(shortcut));
+    jamb_widgets::end(program.run())?;
     Ok(())
 }
 

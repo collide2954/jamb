@@ -43,7 +43,7 @@ commit. CI does the same for each commit, and its run has them as the file `pack
 
 The compositor, the bar, the notifications and the program that waits for password requests may use 200 MB together,
 with ten open windows. `packaging/installed.sh PACKAGES` installs the packages in the container and measures this. It also
-tests the cards of short notifications. CI runs it for each commit.
+tests the cards of short notifications and the clipboard of the components. CI runs it for each commit.
 
 ## Test with random input
 
@@ -55,8 +55,8 @@ podman run --rm --init -v "$PWD:/source:z" -v "$PWD/packages:/packages:z" -e CAR
   -e JAMB_SEED=1 -e JAMB_MINUTES=30 jamb-build /source/packaging/installed.sh /packages random
 ```
 
-It fails if a program of Jamb crashes, if the compositor draws nothing, if the password does not open the lock screen, or
-if something stays on the screen after the end of all apps. The folder `target/tmp/random-SEED` then has the list of
+It fails if a program of Jamb crashes or ends, if the compositor draws nothing, if the password does not open the lock
+screen, or if something stays on the screen after the end of all apps. The folder `target/tmp/random-SEED` then has the list of
 actions with their times, and the messages of all programs. Another seed gives other actions. The same seed does not
 repeat a run exactly, because the programs do not always answer at the same speed. CI does not run this test.
 

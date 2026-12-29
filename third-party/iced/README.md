@@ -28,5 +28,7 @@ For a new version of iced, change the versions and the digests in `crates.txt` f
 | Hide a password also between two events | Jamb |
 | Use the infinity of the type f32 in a pick list | Jamb |
 | Close a window that is still opening | Jamb |
+| Keep one clipboard until the end of the program | Jamb |
+| Return an error if the event loop fails | Jamb |
 
 iced has the MIT License. Refer to [LICENSE](LICENSE). cosmic-text and softbuffer have the MIT License or the Apache License 2.0, with both texts in their folders.

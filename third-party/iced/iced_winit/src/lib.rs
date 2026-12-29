@@ -449,9 +449,12 @@ where
     #[cfg(not(target_arch = "wasm32"))]
     {
         let mut runner = runner;
-        let _ = event_loop.run_app(&mut runner);
+        let result = event_loop.run_app(&mut runner);
 
-        runner.error.map(Err).unwrap_or(Ok(()))
+        match runner.error {
+            Some(error) => Err(error),
+            None => result.map_err(Error::EventLoopFailed),
+        }
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -711,8 +714,8 @@ async fn run_instance<P>(
                     }),
                 ));
 
-                if clipboard.window_id().is_none() {
-                    clipboard = Clipboard::connect(window.raw.clone());
+                if !clipboard.is_connected() {
+                    clipboard = Clipboard::connect(display_handle.clone());
                 }
 
                 let _ = on_open.send(id);
@@ -1408,15 +1411,7 @@ fn run_action<'a, P, C>(
                 let _ = interfaces.remove(&id);
                 window_manager.cancel_opening(id);
 
-                if let Some(window) = window_manager.remove(id) {
-                    if clipboard.window_id() == Some(window.raw.id()) {
-                        *clipboard = window_manager
-                            .first()
-                            .map(|window| window.raw.clone())
-                            .map(Clipboard::connect)
-                            .unwrap_or_else(Clipboard::unconnected);
-                    }
-
+                if window_manager.remove(id).is_some() {
                     events.push((
                         id,
                         core::Event::Window(core::window::Event::Closed),

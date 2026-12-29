@@ -3,15 +3,16 @@
 #
 # installed.sh PACKAGES [TEST...]
 #
-# memory  the memory of the programs that always run
-# cards   the cards of short notifications
-# random  random input for JAMB_MINUTES minutes with the number JAMB_SEED, which are both 1 without a value
+# memory     the memory of the programs that always run
+# cards      the cards of short notifications
+# clipboard  the clipboard of the components
+# random     random input for JAMB_MINUTES minutes with the number JAMB_SEED, which are both 1 without a value
 #
-# Without the name of a test, it runs the first two.
+# Without the name of a test, it runs the first three.
 set -euo pipefail
 packages=$(cd "$1" && pwd)
 shift
-[ $# -gt 0 ] || set -- memory cards
+[ $# -gt 0 ] || set -- memory cards clipboard
 cd "$(dirname "$0")/.."
 # dbus-daemon has the session bus, which the notifications need.
 more=(dbus-daemon)

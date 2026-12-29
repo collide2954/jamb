@@ -12,7 +12,7 @@ pub mod status;
 pub mod testing;
 
 use std::sync::Mutex;
-use std::{process, thread};
+use std::{io, process, thread};
 
 pub use lucide_icons::Icon;
 pub use progress::{LINE_HEIGHT, progress};
@@ -25,7 +25,7 @@ use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use iced::widget::scrollable::{self, Scrollable, Scrollbar};
 use iced::widget::{Text, button, container, space, stack, text as label};
 use iced::{Background, Border, Element, Fill, Font, Pixels, Settings, Size};
-use jamb_control::{State, States};
+use jamb_control::{Sender, State, States};
 use jamb_look::{Color, Colors, FONT, ICON_SIZE, RADIUS, SPACE_INSIDE, TEXT_SIZE};
 use lucide_icons::LUCIDE_FONT_BYTES;
 
@@ -89,6 +89,20 @@ pub fn listen<Message: Send + 'static>(
         let _ = sender.unbounded_send(message(None));
     });
     receiver
+}
+
+/// Returns the result of a component after its end. The end of the compositor also breaks the connection of iced, and only
+/// a break without that is a fault, after which systemd starts the component again.
+pub fn end(result: iced::Result) -> iced::Result {
+    match result {
+        Err(iced::Error::EventLoopFailed(_)) if !answers(jamb_control::connect()) => Ok(()),
+        result => result,
+    }
+}
+
+/// Returns whether the compositor sends its state.
+fn answers(connection: io::Result<(Sender, States)>) -> bool {
+    connection.is_ok_and(|(_, mut states)| states.next().is_some_and(|state| state.is_ok()))
 }
 
 pub fn paint(color: Color) -> iced::Color {
@@ -230,7 +244,28 @@ pub fn cut(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+    use std::os::unix::net::UnixListener;
+
     use super::*;
+
+    #[test]
+    fn only_a_compositor_that_sends_its_state_still_runs() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("control");
+        assert!(!answers(jamb_control::connect_to(&path)));
+
+        let listener = UnixListener::bind(&path).unwrap();
+        let connection = jamb_control::connect_to(&path);
+        let (mut compositor, _) = listener.accept().unwrap();
+        compositor.write_all(&jamb_control::encode(&State::default()).unwrap()).unwrap();
+        assert!(answers(connection));
+
+        // The compositor ends without an answer.
+        let connection = jamb_control::connect_to(&path);
+        drop(listener);
+        assert!(!answers(connection));
+    }
 
     #[test]
     fn a_long_name_is_cut_at_its_end() {

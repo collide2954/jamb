@@ -42,8 +42,8 @@ releases() {
     rm -f "${file}" "$1/${name}"/{.cargo-ok,.cargo_vcs_info.json,Cargo.lock,Cargo.toml.orig}
     # Some crates have their README in the documentation of the code.
     grep -qr 'README.md' "$1/${name}/src" || rm -f "$1/${name}/README.md"
-    # Only the tests and the examples of cosmic-text use these.
-    rm -rf "$1/${name}"/{fonts,sample,screenshots}
+    # Only the tests, the examples and the documents use these.
+    rm -rf "$1/${name}"/{docs,fonts,sample,screenshots}
   done < "${crates}"
 }
 

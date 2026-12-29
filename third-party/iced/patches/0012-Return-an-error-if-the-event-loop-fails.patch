@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The Jamb Authors <jamb@localhost>
+Date: Tue, 29 Dec 2026 00:25:23 +0000
+Subject: [PATCH] Return an error if the event loop fails
+
+The program ignored the error of its event loop. After it lost the connection
+to the display server, it ended as if the user had closed it. A service manager
+that starts failed programs again, such as systemd with Restart=on-failure,
+then did nothing.
+
+diff --git a/iced/src/error.rs b/iced/src/error.rs
+index 111bedf..fd344d3 100644
+--- a/iced/src/error.rs
++++ b/iced/src/error.rs
+@@ -16,6 +16,11 @@ pub enum Error {
+     /// The application graphics context could not be created.
+     #[error("the application graphics context could not be created")]
+     GraphicsCreationFailed(graphics::Error),
++
++    /// The event loop ended with an error, such as a lost connection to the
++    /// display server.
++    #[error("the event loop failed")]
++    EventLoopFailed(#[source] Box<dyn std::error::Error + Send + Sync>),
+ }
+ 
+ impl From<shell::Error> for Error {
+@@ -30,6 +35,9 @@ impl From<shell::Error> for Error {
+             shell::Error::GraphicsCreationFailed(error) => {
+                 Error::GraphicsCreationFailed(error)
+             }
++            shell::Error::EventLoopFailed(error) => {
++                Error::EventLoopFailed(Box::new(error))
++            }
+         }
+     }
+ }
+@@ -43,4 +51,12 @@ mod tests {
+         fn _assert<T: Send + Sync>() {}
+         _assert::<Error>();
+     }
++
++    #[test]
++    fn a_lost_connection_is_an_error() {
++        let lost = shell::winit::error::EventLoopError::ExitFailure(32);
++        let error = Error::from(shell::Error::EventLoopFailed(lost));
++
++        assert!(matches!(error, Error::EventLoopFailed(_)));
++    }
+ }
+diff --git a/iced_winit/src/error.rs b/iced_winit/src/error.rs
+index 2b7f434..0cb2b94 100644
+--- a/iced_winit/src/error.rs
++++ b/iced_winit/src/error.rs
+@@ -15,6 +15,11 @@ pub enum Error {
+     /// The application graphics context could not be created.
+     #[error("the application graphics context could not be created")]
+     GraphicsCreationFailed(graphics::Error),
++
++    /// The event loop ended with an error, such as a lost connection to the
++    /// display server.
++    #[error("the event loop failed")]
++    EventLoopFailed(#[source] winit::error::EventLoopError),
+ }
+ 
+ impl From<graphics::Error> for Error {
+diff --git a/iced_winit/src/lib.rs b/iced_winit/src/lib.rs
+index 15a3f4f..249c4ae 100644
+--- a/iced_winit/src/lib.rs
++++ b/iced_winit/src/lib.rs
+@@ -449,9 +449,12 @@ where
+     #[cfg(not(target_arch = "wasm32"))]
+     {
+         let mut runner = runner;
+-        let _ = event_loop.run_app(&mut runner);
++        let result = event_loop.run_app(&mut runner);
+ 
+-        runner.error.map(Err).unwrap_or(Ok(()))
++        match runner.error {
++            Some(error) => Err(error),
++            None => result.map_err(Error::EventLoopFailed),
++        }
+     }
+ 
+     #[cfg(target_arch = "wasm32")]

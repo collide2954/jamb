@@ -61,11 +61,11 @@ fn main() -> Result<()> {
         let (sender, states) = connection();
         Bar::new(sender, states)
     };
-    iced::daemon(start, Bar::update, Bar::view)
+    let program = iced::daemon(start, Bar::update, Bar::view)
         .settings(jamb_widgets::settings_with_icons("jamb-bar"))
         .title(Bar::title)
-        .style(Bar::style)
-        .run()?;
+        .style(Bar::style);
+    jamb_widgets::end(program.run())?;
     Ok(())
 }
 

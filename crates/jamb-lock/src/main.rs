@@ -71,12 +71,12 @@ fn main() -> Result<()> {
     let (_, states) = jamb_control::connect().context("Could not connect to the compositor")?;
     let states = jamb_widgets::listen(states, |state| state.map_or(Message::End, Message::State));
     let states = jamb_widgets::once(states);
-    iced::daemon(move || Lock::new(states()), Lock::update, Lock::view)
+    let program = iced::daemon(move || Lock::new(states()), Lock::update, Lock::view)
         .settings(jamb_widgets::settings_with_icons(LOCK))
         .title(|lock: &Lock, window| lock.windows.title(window))
         .style(Lock::style)
-        .subscription(Lock::subscription)
-        .run()?;
+        .subscription(Lock::subscription);
+    jamb_widgets::end(program.run())?;
     Ok(())
 }
 

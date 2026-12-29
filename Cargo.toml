@@ -60,6 +60,7 @@ zbus = { version = "6.9.0", default-features = false, features = ["default-rt", 
 # Refer to third-party/iced/README.md.
 [patch.crates-io]
 cosmic-text = { path = "third-party/iced/cosmic-text" }
+iced = { path = "third-party/iced/iced" }
 iced_tiny_skia = { path = "third-party/iced/iced_tiny_skia" }
 iced_widget = { path = "third-party/iced/iced_widget" }
 iced_winit = { path = "third-party/iced/iced_winit" }

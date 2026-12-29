@@ -3,6 +3,7 @@
 
 mod app;
 mod cards;
+mod clipboard;
 mod desktop;
 mod memory;
 mod monitors;

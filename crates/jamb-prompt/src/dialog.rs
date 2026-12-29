@@ -433,7 +433,7 @@ pub fn run() -> Result<()> {
         let focus = Dialog::focus(&dialog);
         (dialog, Task::batch(streams.into_iter().chain([focus])))
     };
-    iced::application(boot, Dialog::update, Dialog::view)
+    let program = iced::application(boot, Dialog::update, Dialog::view)
         .settings(jamb_widgets::settings_with_icons(PROMPT))
         .window(window::Settings {
             size,
@@ -446,8 +446,8 @@ pub fn run() -> Result<()> {
         })
         .title("Password")
         .style(Dialog::style)
-        .subscription(Dialog::subscription)
-        .run()?;
+        .subscription(Dialog::subscription);
+    jamb_widgets::end(program.run())?;
     Ok(())
 }
 

@@ -308,6 +308,17 @@ impl Session {
         }
     }
 
+    /// Fails if a program that stays is gone. Here, systemd does not start it again.
+    fn check_programs(&mut self) {
+        let programs = self.desktop.programs();
+        let missing = STAYING.iter().find(|name| programs.iter().all(|(other, _)| other != *name));
+        if missing.is_some() {
+            // At the end of the session, the other programs can end before the compositor.
+            thread::sleep(Duration::from_secs(1));
+        }
+        assert!(missing.is_none() || !self.desktop.runs(), "{} has ended", missing.unwrap());
+    }
+
     /// Returns the megabytes and the open files of each program that stays.
     fn sizes(&self) -> Vec<(String, u64, usize)> {
         let programs = self.desktop.programs().into_iter();
@@ -342,6 +353,7 @@ impl Session {
             }
             if picture.elapsed() > Duration::from_secs(10) {
                 self.check_picture();
+                self.check_programs();
                 picture = Instant::now();
             }
             if report.elapsed() > Duration::from_mins(1) && self.desktop.runs() {
@@ -373,6 +385,7 @@ impl Session {
         let empty = self.desktop.picture_with(|picture| picture.pixel(1180, 60) == BLUE);
         assert_eq!(empty, None, "Something stays on the screen");
 
+        self.check_programs();
         let after = self.sizes();
         println!("{} actions, and after the end of all apps {after:?}", self.number);
         for ((name, _, first), (_, _, last)) in iter::zip(before, &after) {
@@ -433,6 +446,7 @@ fn random_input_breaks_nothing() {
                 (1280, 800),
                 &appearance,
                 File::create(&log).unwrap(),
+                &[],
             ),
             random: Random(seed + session * 1000),
             actions: File::create(&actions).unwrap(),

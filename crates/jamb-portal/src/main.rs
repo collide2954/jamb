@@ -85,12 +85,12 @@ fn main() -> Result<()> {
         let (bus, states, received) = parts();
         Portal::new(bus, states, received)
     };
-    iced::daemon(start, Portal::update, Portal::view)
+    let program = iced::daemon(start, Portal::update, Portal::view)
         .settings(jamb_widgets::settings_with_icons("jamb-portal"))
         .title(|_: &Portal, _| "Share".to_owned())
         .style(Portal::style)
-        .subscription(|_| event::listen_with(listen))
-        .run()?;
+        .subscription(|_| event::listen_with(listen));
+    jamb_widgets::end(program.run())?;
     Ok(())
 }
 

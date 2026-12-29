@@ -1200,8 +1200,6 @@ dependencies = [
 [[package]]
 name = "iced"
 version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "000e01026c93ba643f8357a3db3ada0e6555265a377f6f9291c472f6dd701fb3"
 dependencies = [
  "iced_core",
  "iced_debug",
@@ -1654,6 +1652,7 @@ dependencies = [
  "jiff",
  "lucide-icons",
  "rustix 1.1.7",
+ "tempfile",
 ]
 
 [[package]]

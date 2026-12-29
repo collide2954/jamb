@@ -118,12 +118,12 @@ fn main() -> Result<()> {
         let (sender, bus, states, received) = parts();
         Notifications::new(sender, bus, states, received)
     };
-    iced::daemon(start, Notifications::update, Notifications::view)
+    let program = iced::daemon(start, Notifications::update, Notifications::view)
         .settings(jamb_widgets::settings_with_icons("jamb-notifications"))
         .title(|_: &Notifications, _| "Notifications".to_owned())
         .style(Notifications::style)
-        .subscription(|_| event::listen_with(shortcut))
-        .run()?;
+        .subscription(|_| event::listen_with(shortcut));
+    jamb_widgets::end(program.run())?;
     Ok(())
 }
 

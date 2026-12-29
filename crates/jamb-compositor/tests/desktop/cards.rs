@@ -20,7 +20,19 @@ pub fn show(bus: &Connection, title: &str) -> Option<u32> {
     Some(answer.body().deserialize().unwrap())
 }
 
-fn close(bus: &Connection, id: u32) {
+/// Shows the first notification, as soon as the service exists.
+pub fn show_first(bus: &Connection) -> u32 {
+    let start = Instant::now();
+    loop {
+        if let Some(id) = show(bus, "First") {
+            return id;
+        }
+        assert!(start.elapsed() < PATIENCE, "The service for notifications did not start");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+pub fn close(bus: &Connection, id: u32) {
     let body = (id,);
     block_on(bus.call_method(Some(NAME), PATH, Some(NAME), "CloseNotification", &body)).unwrap();
 }
@@ -36,14 +48,7 @@ fn a_card_goes_away_if_its_notification_ends_while_it_opens() {
     let card = |picture: &Picture| picture.pixel(700, 60) != BLUE;
 
     let bus = block_on(Connection::session()).unwrap();
-    let start = Instant::now();
-    let first = loop {
-        if let Some(id) = show(&bus, "First") {
-            break id;
-        }
-        assert!(start.elapsed() < PATIENCE, "The service for notifications did not start");
-        thread::sleep(Duration::from_millis(20));
-    };
+    let first = show_first(&bus);
     assert_eq!(desktop.picture_with(card), None);
     close(&bus, first);
     assert_eq!(desktop.picture_with(|picture| !card(picture)), None);

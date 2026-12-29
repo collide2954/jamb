@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: The Jamb Authors <jamb@localhost>
+Date: Tue, 29 Dec 2026 00:24:53 +0000
+Subject: [PATCH] Keep one clipboard until the end of the program
+
+Each window had a clipboard of its own, which closed with the window. On
+Wayland, the display server can offer a text to a clipboard that is just
+closing. libwayland ignores this offer without taking its identifier, so the
+next offer has the wrong one, and libwayland ends the connection. The program
+then closed with all of its windows. The clipboard now belongs to the display
+and stays until the end of the program.
+
+diff --git a/iced_winit/src/clipboard.rs b/iced_winit/src/clipboard.rs
+index b1463fd..e866281 100644
+--- a/iced_winit/src/clipboard.rs
++++ b/iced_winit/src/clipboard.rs
+@@ -1,8 +1,7 @@
+ //! Access the clipboard.
+ 
+ use crate::core::clipboard::Kind;
+-use std::sync::Arc;
+-use winit::window::{Window, WindowId};
++use winit::event_loop::OwnedDisplayHandle;
+ 
+ /// A buffer for short-term storage and transfer within and between
+ /// applications.
+@@ -18,31 +17,36 @@ enum State {
+         //
+         // Note that the field ordering is load-bearing.
+         #[allow(dead_code)]
+-        window: Arc<Window>,
++        display: OwnedDisplayHandle,
+     },
+     Unavailable,
+ }
+ 
+ impl Clipboard {
+-    /// Creates a new [`Clipboard`] for the given window.
+-    pub fn connect(window: Arc<Window>) -> Clipboard {
+-        // SAFETY: The window handle will stay alive throughout the entire
++    /// Creates a new [`Clipboard`] for all the windows of the given display.
++    ///
++    /// A program must keep it until its end. On Wayland, the display server can
++    /// offer a selection to a clipboard that is closing. libwayland ignores the
++    /// offer without taking its identifier, so the next offer has the wrong
++    /// one and ends the connection of the whole program.
++    pub fn connect(display: OwnedDisplayHandle) -> Clipboard {
++        // SAFETY: The display handle will stay alive throughout the entire
+         // lifetime of the `window_clipboard::Clipboard` because we hold
+-        // the `Arc<Window>` together with `State`, and enum variant fields
+-        // get dropped in declaration order.
++        // the `OwnedDisplayHandle` together with `State`, and enum variant
++        // fields get dropped in declaration order.
+         #[allow(unsafe_code)]
+         let clipboard =
+-            unsafe { window_clipboard::Clipboard::connect(&window) };
++            unsafe { window_clipboard::Clipboard::connect(&display) };
+ 
+         let state = match clipboard {
+-            Ok(clipboard) => State::Connected { clipboard, window },
++            Ok(clipboard) => State::Connected { clipboard, display },
+             Err(_) => State::Unavailable,
+         };
+ 
+         Clipboard { state }
+     }
+ 
+-    /// Creates a new [`Clipboard`] that isn't associated with a window.
++    /// Creates a new [`Clipboard`] that isn't associated with a display.
+     /// This clipboard will never contain a copied value.
+     pub fn unconnected() -> Clipboard {
+         Clipboard {
+@@ -83,12 +87,9 @@ impl Clipboard {
+         }
+     }
+ 
+-    /// Returns the identifier of the window used to create the [`Clipboard`], if any.
+-    pub fn window_id(&self) -> Option<WindowId> {
+-        match &self.state {
+-            State::Connected { window, .. } => Some(window.id()),
+-            State::Unavailable => None,
+-        }
++    /// Returns whether the [`Clipboard`] has a connection to the display.
++    pub fn is_connected(&self) -> bool {
++        matches!(self.state, State::Connected { .. })
+     }
+ }
+ 
+diff --git a/iced_winit/src/lib.rs b/iced_winit/src/lib.rs
+index 434c732..15a3f4f 100644
+--- a/iced_winit/src/lib.rs
++++ b/iced_winit/src/lib.rs
+@@ -711,8 +711,8 @@ async fn run_instance<P>(
+                     }),
+                 ));
+ 
+-                if clipboard.window_id().is_none() {
+-                    clipboard = Clipboard::connect(window.raw.clone());
++                if !clipboard.is_connected() {
++                    clipboard = Clipboard::connect(display_handle.clone());
+                 }
+ 
+                 let _ = on_open.send(id);
+@@ -1408,15 +1408,7 @@ fn run_action<'a, P, C>(
+                 let _ = interfaces.remove(&id);
+                 window_manager.cancel_opening(id);
+ 
+-                if let Some(window) = window_manager.remove(id) {
+-                    if clipboard.window_id() == Some(window.raw.id()) {
+-                        *clipboard = window_manager
+-                            .first()
+-                            .map(|window| window.raw.clone())
+-                            .map(Clipboard::connect)
+-                            .unwrap_or_else(Clipboard::unconnected);
+-                    }
+-
++                if window_manager.remove(id).is_some() {
+                     events.push((
+                         id,
+                         core::Event::Window(core::window::Event::Closed),
